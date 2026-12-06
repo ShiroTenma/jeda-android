@@ -175,7 +175,7 @@ fun BackendConnectionCard(
                     OutlinedTextField(
                         value = port,
                         onValueChange = { value -> port = value.filter(Char::isDigit).take(5) },
-                        label = { Text("Port (default 8000)") },
+                        label = { Text("Port") },
                         singleLine = true,
                         isError = portValue == null || portValue !in 1..65535,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

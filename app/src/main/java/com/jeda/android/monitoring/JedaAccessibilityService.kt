@@ -7,11 +7,13 @@ class JedaAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        ScrollTrace.record { "ACCESSIBILITY_CONNECTED" }
     }
 
     override fun onDestroy() {
         if (instance === this) {
             instance = null
+            ScrollTrace.record { "ACCESSIBILITY_DISCONNECTED" }
             if (MonitoringManager.controller.enabledFlow.value) {
                 MonitoringManager.stopMonitoring(applicationContext)
             }
@@ -28,7 +30,9 @@ class JedaAccessibilityService : AccessibilityService() {
                 MonitoringManager.foreground(packageName)
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                packageName?.let(MonitoringManager::scroll)
+                ScrollTrace.once(ScrollTrace.Stage.SCROLL_RECEIVED)
+                if (packageName == null) ScrollTrace.once(ScrollTrace.Stage.SCROLL_WITHOUT_PACKAGE)
+                else MonitoringManager.scroll(packageName)
             }
         }
     }

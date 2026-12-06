@@ -74,6 +74,8 @@ private enum class Fault(val label: String) {
 
     var connectedTo by remember { mutableStateOf<BackendConfig?>(null) }
     var accountEndpointConfirmation by remember { mutableStateOf<BackendConfig?>(null) }
+    var resetAppEndpoint by remember { mutableStateOf(false) }
+    var scrollTrace by remember { mutableStateOf(ScrollTrace.enabled) }
     val accountConfig by BackendSettings.configFlow.collectAsState()
     val qaOverride by qaEndpointSession.override.collectAsState()
     val config = qaOverride ?: accountConfig.copy(token = "")
@@ -289,6 +291,9 @@ private enum class Fault(val label: String) {
                     if (!next.baseUrl.equals(accountConfig.baseUrl, ignoreCase = true)) accountEndpointConfirmation = next
                     else if (next != accountConfig) { stop(); saveAccountEndpoint(next) }
                 }, { BackendRepository.checkAppHealth(accountConfig) }, title = "App connection", requireHttps = true)
+                if (defaultAppEndpoint(accountConfig) != accountConfig) {
+                    Action("Reset app backend to default", { resetAppEndpoint = true })
+                }
             }
             QaScreen.Failure -> {
                 Note("Uses a disposable provider. No real network, customer saves or permissions change.")
@@ -327,6 +332,12 @@ private enum class Fault(val label: String) {
                 if (faultResult.isNotEmpty()) Note(faultResult)
             }
             QaScreen.Results -> {
+                Note("Live Scroll trace logs stage names and HTTP statuses locally until JEDA restarts or you turn it off. It never logs app names, inputs or credentials.")
+                Action(if (scrollTrace) "Turn off Scroll trace" else "Turn on Scroll trace", {
+                    scrollTrace = !scrollTrace
+                    ScrollTrace.reset()
+                    ScrollTrace.enabled = scrollTrace
+                }, neutral = true)
                 Note("Observed events only · no automatic PASS. Missing values were not observed.")
                 if (evidence.isEmpty()) EmptyActivity(Mark.Chart, "No QA execution recorded", "Run a test and return here.")
                 else Diagnostics(evidence)
@@ -339,6 +350,11 @@ private enum class Fault(val label: String) {
     }
     }
     if (!active) return
+    if (resetAppEndpoint) JedaDialog("Reset app backend to default?",
+        "Restores the academic HTTPS address and default timeout. Changing addresses signs out the old account and clears the old backend token.",
+        "Restore default", { resetAppEndpoint = false }) {
+        resetAppEndpoint = false; stop(); saveAccountEndpoint(defaultAppEndpoint(BackendSettings.config))
+    }
     accountEndpointConfirmation?.let { next ->
         JedaDialog("Change saved app backend?",
             "This signs out the current account and clears its old backend token. Only a newly entered token is saved for the new address.",
@@ -350,7 +366,7 @@ private enum class Fault(val label: String) {
         "Choose file", { exports = false }) { exports = false; exportLog.launch("jeda-qa-evidence.txt") }
     if (reset) JedaDialog("Reset QA environment?", "Stops QA and clears temporary settings, failures and diagnostics. Customer data is unchanged.",
         "Reset QA", { reset = false }, destructive = true) {
-        reset = false; stop(); QaEvidence.clear(); com.jeda.android.qa.simulation.PreviewLab.reset(); fault = Fault.None; faultResult = ""; failGoal = false; previewGoal = 15; observed = BackendStatus.Unknown; checkedAt = null; connectedTo = null; qaEndpointSession.reset(BackendSettings.config); target = null; message = "QA reset"
+        reset = false; stop(); scrollTrace = false; ScrollTrace.enabled = false; ScrollTrace.reset(); QaEvidence.clear(); com.jeda.android.qa.simulation.PreviewLab.reset(); fault = Fault.None; faultResult = ""; failGoal = false; previewGoal = 15; observed = BackendStatus.Unknown; checkedAt = null; connectedTo = null; qaEndpointSession.reset(BackendSettings.config); target = null; message = "QA reset"
     }
 }
 

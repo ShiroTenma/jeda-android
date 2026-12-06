@@ -15,10 +15,10 @@ class BackendConfigTest {
     @Test
     fun `defaults match the SRS D1 baseline`() {
         val config = BackendConfig()
-        assertEquals("jeda-backend", config.host)
-        assertEquals(8000, config.port)
+        assertEquals(BackendConfig.DEFAULT_HOST, config.host)
+        assertEquals(BackendConfig.DEFAULT_PORT, config.port)
         assertEquals(3, config.timeoutSeconds)
-        assertEquals("http://jeda-backend:8000/", config.baseUrl)
+        assertEquals("https://${config.host}:${config.port}/", config.baseUrl)
     }
 
     @Test

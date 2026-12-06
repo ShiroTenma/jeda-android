@@ -41,6 +41,15 @@ object AuthSessionManager {
     private val _sessionFlow = MutableStateFlow(UserSession(isLoggedIn = false))
     val sessionFlow: StateFlow<UserSession> = _sessionFlow.asStateFlow()
 
+    /** Also runs before session initialization during the legacy endpoint migration. */
+    internal fun invalidateForEndpointChange(context: Context): Boolean {
+        val store = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        if (store.getBoolean(KEY_IS_GUEST, false)) return true
+        val committed = store.edit().clear().commit()
+        if (committed) _sessionFlow.value = UserSession(isLoggedIn = false)
+        return committed
+    }
+
     fun init(context: Context) {
         val store = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         prefs = store

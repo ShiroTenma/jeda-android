@@ -94,6 +94,8 @@ object MonitoringManager {
         init(context)
         if (controller.enabled) return false
         run = session
+        ScrollTrace.reset()
+        ScrollTrace.record { "START scope=${if (session == null) "APP" else "QA"} accessibility=${JedaAccessibilityService.instance != null} consent=${session?.isCurrent() ?: GuardPreferences.activityConsent.value} overlay=${com.jeda.android.canDrawOverlays(app)}" }
         if (!deviceReady()) { run = null; return false }
         controller.start()
         reconcile()
@@ -107,13 +109,16 @@ object MonitoringManager {
                 if (controller.foregroundPackage != null && !unlocked()) foreground(null)
                 reconcile()
                 val completed = aggregator.consumeCompletedWindow() ?: continue
+                ScrollTrace.record { "SNAPSHOT_READY" }
                 if (SystemClock.elapsedRealtime() >= behaviorCooldown && scoring?.isActive != true) submit(completed)
+                else ScrollTrace.record { "SNAPSHOT_NOT_SCHEDULED cooldown_or_pending" }
             }
         }
         return controller.enabled
     }
 
     fun stopMonitoring(context: Context) {
+        if (controller.enabled) ScrollTrace.record { "STOP" }
         controller.stop()
         heartbeat?.cancel(); heartbeat = null
         clearBehavior()
@@ -155,8 +160,9 @@ object MonitoringManager {
     internal fun scroll(packageName: String) {
         if (behaviorGeneration.current?.packageName == packageName && canObserveScroll(packageName)) {
             aggregator.onScrollEvent(packageName)
+            ScrollTrace.once(ScrollTrace.Stage.SCROLL_ACCEPTED)
             run?.event(ProtectionEvent(EventKind.SCROLL_OBSERVED, Guard.SCROLL))
-        }
+        } else ScrollTrace.once(ScrollTrace.Stage.SCROLL_OUT_OF_SCOPE)
     }
 
     internal fun selected(id: String, guard: Guard): Boolean =
@@ -175,6 +181,7 @@ object MonitoringManager {
         val eligible = controller.foregroundPackage?.takeIf(::canObserveScroll)
         val previous = behaviorGeneration.current
         if (behaviorGeneration.move(eligible, SystemClock.elapsedRealtime())) {
+            ScrollTrace.record { "OBSERVATION eligible=${eligible != null}" }
             scoring?.cancel(); scoring = null
             if (eligible == null) aggregator.stop()
             else {
@@ -192,21 +199,28 @@ object MonitoringManager {
     }
 
     private fun submit(snapshot: BehavioralSnapshot) {
-        val stamp = behaviorGeneration.current ?: return
-        if (snapshot.foregroundPackage != stamp.packageName || !canObserveScroll(stamp.packageName)) return
+        val stamp = behaviorGeneration.current
+        if (stamp == null || snapshot.foregroundPackage != stamp.packageName || !canObserveScroll(stamp.packageName)) {
+            ScrollTrace.record { "SNAPSHOT_REJECTED stale_or_ineligible" }
+            return
+        }
         val config = backendConfig()
         val session = run
         val id = snapshot.requestId
         scoring = scope.launch {
             val startedAt = SystemClock.elapsedRealtime()
             session?.event(ProtectionEvent(EventKind.REQUEST, Guard.SCROLL, correlation = id))
+            ScrollTrace.record { "REQUEST scope=${if (session == null) "APP" else "QA"} default_origin=${config.baseUrl == com.jeda.android.data.remote.BackendConfig().baseUrl} https=${config.useHttps} credential_present=${config.token.isNotBlank()}" }
             val result = BackendRepository.analyzeBehavior(snapshot.copy(sessionId = stamp.session, softInterventionCount24h = softCount()), config)
+            ensureActive()
             if (!behaviorGeneration.accepts(stamp) || !canObserveScroll(stamp.packageName) || config != backendConfig() || run !== session) {
+                ScrollTrace.record { "RESPONSE_DISCARDED" }
                 session?.event(ProtectionEvent(EventKind.STALE, Guard.SCROLL, correlation = id))
                 return@launch
             }
             val response = result.getOrNull()
             val decision = PauseDecision.scroll(response)
+            ScrollTrace.record { "RESPONSE ${scrollOutcome(result.exceptionOrNull())} validated=${decision.valid} pause_requested=${decision.pauseSeconds != null}" }
             session?.event(ProtectionEvent(EventKind.RESPONSE, Guard.SCROLL, response?.fds, decision.pauseSeconds,
                 SystemClock.elapsedRealtime() - startedAt, decision.valid, id, response?.action))
             _scrollStatus.value = if (decision.valid) Scoring.AVAILABLE else Scoring.UNAVAILABLE
@@ -240,6 +254,7 @@ object MonitoringManager {
                 if (InterventionOverlay.show(app, render,
                         onDrawn = { drawn ->
                             if (pauses.visible(controller.foregroundPackage) === drawn && pauses.acknowledge(drawn)) {
+                                if (drawn.kind == PauseKind.MINDFUL) ScrollTrace.record { "MINDFUL_PAUSE_DISPLAYED" }
                                 val active = run
                                 if (active == null) {
                                     if (drawn.kind == PauseKind.MINDFUL) interventions.recordSoftIntervention()
@@ -254,15 +269,30 @@ object MonitoringManager {
                                 JedaAccessibilityService.sendHome()
                             }
                         }, onStop = { stopMonitoring(app) }, qaLabel = if (run != null) "Live protection" else null)) return
-                if (pause.kind == PauseKind.MINDFUL) _scrollStatus.value = Scoring.DISPLAY_UNAVAILABLE
-                else VisualSamplingManager.markDisplayUnavailable()
+                if (pause.kind == PauseKind.MINDFUL) {
+                    ScrollTrace.record { "MINDFUL_PAUSE_DISPLAY_FAILED" }
+                    _scrollStatus.value = Scoring.DISPLAY_UNAVAILABLE
+                } else VisualSamplingManager.markDisplayUnavailable()
                 event(ProtectionEvent(EventKind.DISPLAY_FAILED, if (pause.kind == PauseKind.MINDFUL) Guard.SCROLL else Guard.VISUAL))
                 pauses.clear()
             }
         }
+        if (render.value?.pause?.kind == PauseKind.MINDFUL) ScrollTrace.record { "MINDFUL_PAUSE_RELEASED" }
         if (render.value != null) event(ProtectionEvent(EventKind.RELEASED))
         render.value = null
         InterventionOverlay.hide()
+    }
+
+    private fun scrollOutcome(error: Throwable?): String = when (error) {
+        null -> "DECODED"
+        is retrofit2.HttpException -> "HTTP_${error.code()}"
+        is javax.net.ssl.SSLException -> "TLS_FAILURE"
+        is java.net.UnknownHostException -> "DNS_FAILURE"
+        is java.io.InterruptedIOException -> "TIMEOUT"
+        is java.net.ConnectException -> "CONNECT_FAILURE"
+        is com.google.gson.JsonParseException, is com.google.gson.stream.MalformedJsonException -> "INVALID_JSON"
+        is java.io.IOException -> "IO_FAILURE"
+        else -> "UNEXPECTED_FAILURE"
     }
 }
 

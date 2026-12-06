@@ -17,6 +17,14 @@ object BackendClient {
     private var cachedApi: JedaApi? = null
 
     @Synchronized
+    internal fun invalidate(config: BackendConfig) {
+        if (cachedConfig == config) {
+            cachedConfig = null
+            cachedApi = null
+        }
+    }
+
+    @Synchronized
     fun api(config: BackendConfig): JedaApi {
         require(config.isUsable) { "Enter a valid hostname and port." }
         require(BuildConfig.DEBUG || config.useHttps) { "This build requires HTTPS." }

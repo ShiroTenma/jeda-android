@@ -47,4 +47,49 @@ class MonitoringControllerTest {
         controller.onForegroundPackage("com.instagram.android")
         assertEquals(MonitoringState.IDLE, controller.state)
     }
+
+    @Test
+    fun `intervention takes priority over cooldown and monitoring`() {
+        val controller = MonitoringController()
+        controller.start()
+        controller.onForegroundPackage("com.instagram.android")
+
+        val state = controller.updateMonitoringState(
+            isInterventionActive = true,
+            isCooldown = true
+        )
+        assertEquals(MonitoringState.INTERVENTION, state)
+    }
+
+    @Test
+    fun `cooldown suppresses monitoring when target app is foreground`() {
+        val controller = MonitoringController()
+        controller.start()
+        controller.onForegroundPackage("com.instagram.android")
+
+        val state = controller.updateMonitoringState(
+            isInterventionActive = false,
+            isCooldown = true
+        )
+        assertEquals(MonitoringState.COOLDOWN, state)
+    }
+
+    @Test
+    fun `browser package transitions controller to monitoring state`() {
+        val controller = MonitoringController()
+        controller.start()
+
+        val state = controller.onForegroundPackage("com.android.chrome")
+        assertEquals(MonitoringState.MONITORING, state)
+    }
+
+    @Test
+    fun `disabled controller stays idle even when intervention or cooldown flags are set`() {
+        val controller = MonitoringController()
+        val state = controller.updateMonitoringState(
+            isInterventionActive = true,
+            isCooldown = true
+        )
+        assertEquals(MonitoringState.IDLE, state)
+    }
 }

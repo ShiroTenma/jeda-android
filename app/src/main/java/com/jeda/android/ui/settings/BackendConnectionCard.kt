@@ -1,18 +1,34 @@
 package com.jeda.android.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,162 +36,226 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.sp
 import com.jeda.android.data.remote.BackendConfig
+import com.jeda.android.BuildConfig
 import com.jeda.android.data.remote.BackendStatus
 import kotlinx.coroutines.launch
 
 /**
- * Replaces the hardcoded backend URL that M1 shipped with. Host, port, token and
- * timeout are all editable, and the card shows live connectivity state.
+ * Server status and configuration for Developer settings.
  */
 @Composable
 fun BackendConnectionCard(
     config: BackendConfig,
     status: BackendStatus,
-    canDrawOverlays: Boolean,
     onSave: (BackendConfig) -> Unit,
     onTest: suspend () -> Unit,
-    onRequestOverlayPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    var isExpanded by remember { mutableStateOf(false) }
 
     var host by remember(config) { mutableStateOf(config.host) }
     var port by remember(config) { mutableStateOf(config.port.toString()) }
     var token by remember(config) { mutableStateOf(config.token) }
+    var useHttps by remember(config) { mutableStateOf(config.useHttps) }
     var testing by remember { mutableStateOf(false) }
 
     val portValue = port.toIntOrNull()
 
-    ElevatedCard(
-        modifier = modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A))
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                "Backend Connection",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Medium
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                statusText(status),
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                color = if (status is BackendStatus.Online) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.error
-                }
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                label = { Text("Backend host") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = port,
-                onValueChange = { value -> port = value.filter(Char::isDigit).take(5) },
-                label = { Text("Port") },
-                singleLine = true,
-                isError = portValue == null || portValue !in 1..65535,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text("Backend token") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(12.dp))
-
+        Column(modifier = Modifier.padding(20.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isExpanded = !isExpanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
-                    onClick = {
-                        onSave(
-                            config.copy(
-                                host = host.trim(),
-                                port = portValue ?: config.port,
-                                token = token.trim()
-                            )
-                        )
-                    },
-                    enabled = portValue != null && portValue in 1..65535 && host.isNotBlank(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Save")
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        testing = true
-                        scope.launch {
-                            onTest()
-                            testing = false
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Server connection",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val (dotColor, statusMsg) = when (status) {
+                            is BackendStatus.Online -> Pair(Color(0xFF10B981), "Connected · v${status.version}")
+                            is BackendStatus.Connecting -> Pair(Color(0xFF06B6D4), "Checking connection…")
+                            is BackendStatus.Offline -> Pair(Color(0xFFEF4444), "Offline: ${status.reason}")
+                            BackendStatus.Unknown -> Pair(Color(0xFF94A3B8), "Not checked")
                         }
-                    },
-                    enabled = !testing,
-                    modifier = Modifier.weight(1f)
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = statusMsg,
+                            fontSize = 12.sp,
+                            color = dotColor,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF1E293B))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text(if (testing) "Testing..." else "Test")
+                    Text(
+                        text = if (isExpanded) "Hide" else "Configure",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Toggle",
+                        tint = Color(0xFF94A3B8),
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            AnimatedVisibility(visible = isExpanded) {
+                Column(modifier = Modifier.padding(top = 16.dp)) {
+                    Text(
+                        text = "Server address and connection settings",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Overlay permission", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    if (canDrawOverlays) "Granted" else "Missing",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = { Text("Server hostname or IP address") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF10B981),
+                            unfocusedBorderColor = Color(0x33FFFFFF),
+                            focusedLabelColor = Color(0xFF10B981),
+                            unfocusedLabelColor = Color(0xFF94A3B8),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color(0xFF10B981)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-            if (!canDrawOverlays) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onRequestOverlayPermission,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Grant overlay permission")
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { value -> port = value.filter(Char::isDigit).take(5) },
+                        label = { Text("Port (default 8000)") },
+                        singleLine = true,
+                        isError = portValue == null || portValue !in 1..65535,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF10B981),
+                            unfocusedBorderColor = Color(0x33FFFFFF),
+                            focusedLabelColor = Color(0xFF10B981),
+                            unfocusedLabelColor = Color(0xFF94A3B8),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color(0xFF10B981)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedTextField(
+                        value = token,
+                        onValueChange = { token = it },
+                        label = { Text("Backend token") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color(0xFF10B981),
+                            unfocusedBorderColor = Color(0x33FFFFFF),
+                            focusedLabelColor = Color(0xFF10B981),
+                            unfocusedLabelColor = Color(0xFF94A3B8),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color(0xFF10B981)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    if (BuildConfig.DEBUG) {
+                        androidx.compose.material3.Checkbox(checked = useHttps, onCheckedChange = { useHttps = it })
+                        Text(
+                            if (useHttps) "Use HTTPS" else "HTTP is for the private debug demo only. Turn on HTTPS for other servers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFCBD5E1)
+                        )
+                    } else {
+                        Text("HTTPS required", style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
+                    }
+                    val draft = config.copy(host = host.trim(), port = portValue ?: 0, token = token.trim(), useHttps = useHttps)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { onSave(draft) },
+                            enabled = draft.isUsable && draft != config,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                        ) {
+                            Text("Save settings", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                testing = true
+                                scope.launch {
+                                    onTest()
+                                    testing = false
+                                }
+                            },
+                            enabled = !testing && draft == config && config.isUsable,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                if (testing) "Checking…" else "Test connection",
+                                color = Color(0xFF06B6D4)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-}
-
-private fun statusText(status: BackendStatus): String = when (status) {
-    is BackendStatus.Unknown -> "Not tested"
-    is BackendStatus.Connecting -> "Connecting..."
-    is BackendStatus.Online -> "Connected: ${status.service} ${status.version}"
-    is BackendStatus.Offline -> "Unavailable: ${status.reason}"
 }

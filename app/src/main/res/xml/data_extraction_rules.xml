@@ -1,3 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools">
-</resources>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="jeda_auth_prefs.xml" />
+        <exclude domain="sharedpref" path="jeda_backend_settings.xml" />
+        <exclude domain="sharedpref" path="jeda_local_history.xml" />
+        <exclude domain="sharedpref" path="soft_interventions.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="jeda_auth_prefs.xml" />
+        <exclude domain="sharedpref" path="jeda_backend_settings.xml" />
+        <exclude domain="sharedpref" path="jeda_local_history.xml" />
+        <exclude domain="sharedpref" path="soft_interventions.xml" />
+    </device-transfer>
+</data-extraction-rules>

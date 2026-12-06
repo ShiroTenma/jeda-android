@@ -50,7 +50,7 @@ class MonitoringController {
         return _state.value
     }
 
-    fun onForegroundPackage(packageName: String): MonitoringState {
+    fun onForegroundPackage(packageName: String?): MonitoringState {
         _foregroundPackage.value = packageName
         return updateMonitoringState(isInterventionActive = false, isCooldown = false)
     }

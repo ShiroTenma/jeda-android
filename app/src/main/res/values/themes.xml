@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.JEDA" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.JEDA.Base" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F1419</item>
+        <item name="android:statusBarColor">#0F1419</item>
+        <item name="android:navigationBarColor">#0F1419</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="Theme.JEDA" parent="Theme.JEDA.Base" />
 </resources>

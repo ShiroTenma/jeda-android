@@ -40,7 +40,7 @@ Backend dikembangkan dalam repository terpisah: [ShiroTenma/jeda-backend](https:
 
 Komponen yang sudah terdapat dalam kode:
 
-- **Dashboard dan navigasi:** Tampilan dashboard, halaman rules, settings, dan informasi monitoring.
+- **Dashboard dan navigasi:** Home, Apps, dan Profile, dengan pengaturan izin, privasi, dan target aplikasi.
 - **Monitoring lifecycle:** Controller, manager, foreground notification, dan opsi menghentikan monitoring.
 - **Behavioral sensing:** Pengumpulan dan agregasi metrik perilaku menggunakan observation window.
 - **Backend connectivity:** Klien Retrofit untuk health check, behavioral analysis, visual analysis, dan cognitive message.
@@ -57,7 +57,7 @@ Keberadaan fitur pada source code tidak menjamin seluruh alur sudah teruji pada 
 | --- | --- |
 | Bahasa | Kotlin |
 | UI | Jetpack Compose + Material 3 |
-| Navigasi | Navigation Compose |
+| Navigasi | Compose state and transitions |
 | Asynchronous work | Kotlin Coroutines |
 | HTTP client | Retrofit, OkHttp, Gson |
 | Build system | Gradle (Kotlin DSL) |
@@ -112,17 +112,11 @@ Aplikasi memiliki konfigurasi default:
 | Port | `8000` |
 | Timeout | 3 detik |
 
-Nilai tersebut didefinisikan di `BackendConfig.kt`, sedangkan pengaturan koneksi dikelola oleh komponen `BackendSettings` dan UI settings.
+The app opens on Home as a guest. Provision the intended HTTPS account endpoint before distribution. Release builds require HTTPS, do not expose runtime server configuration, and do not register a screen-capture service.
 
-Untuk koneksi melalui Tailscale:
+In debug builds, open **Profile > Settings > About JEDA > Developer settings > Backend connection**. The QA connection and **App account endpoint** are separate. Use **Check connection** to check server health; a successful health check does not verify sign-in or scoring. Real account operations require HTTPS. Saving a different account endpoint stops monitoring and signs out the session bound to the old endpoint.
 
-1. Hubungkan Android dan komputer backend ke tailnet yang sama.
-2. Pastikan hostname MagicDNS `jeda-backend` mengarah ke komputer backend, atau gunakan IP Tailscale.
-3. Atur host, port, serta token di pengaturan koneksi aplikasi.
-4. Uji koneksi dengan endpoint health.
-5. Pastikan nilai token Android cocok dengan `BACKEND_TOKEN` pada backend saat mengakses endpoint analisis.
-
-Server menggunakan HTTP pada jaringan pengujian; jangan menganggap jaringan publik aman untuk konfigurasi prototipe ini.
+Visual Guard live testing requires verified QA access, HTTPS, a QA server token, and separate Android screen-sharing consent. Customer preview does not grant those permissions. Protective Cover and production billing are not implemented.
 
 ## Izin Android
 
@@ -134,7 +128,7 @@ Manifest mendeklarasikan izin dan komponen terkait:
 | AccessibilityService | Mengamati aktivitas antarmuka sesuai konfigurasi layanan |
 | Notification permission | Notifikasi monitoring pada versi Android yang memerlukannya |
 | Foreground service | Menjalankan komponen monitoring / sampling terkait |
-| MediaProjection foreground service | Sampling layar setelah persetujuan sistem |
+| MediaProjection foreground service | Debug QA only; requires separate Android screen-sharing consent |
 | Overlay permission | Menampilkan UI intervensi di atas aplikasi lain |
 
 Aktivasi izin sistem tetap memerlukan tindakan dan persetujuan pengguna. Beberapa komponen dapat memiliki batasan tambahan berdasarkan versi Android dan kebijakan sistem.
@@ -153,14 +147,14 @@ jeda-android/
 │   │       │   ├── intervention/  # Intervensi dan state
 │   │       │   └── visual/        # MediaProjection dan sampling
 │   │       ├── ui/
-│   │       │   ├── dashboard/
+│   │       │   ├── customer/
 │   │       │   ├── intervention/
-│   │       │   ├── rules/
-│   │       │   ├── settings/
-│   │       │   └── visual/
+│   │       │   ├── auth/
+│   │       │   └── settings/
 │   │       ├── JedaApplication.kt
 │   │       └── MainActivity.kt
-│   ├── src/test/
+│   ├── src/debug/ and src/release/  # Build-specific QA bindings
+│   ├── src/test/ and src/testDebug/
 │   └── build.gradle.kts
 ├── gradle/
 ├── gradlew
@@ -185,6 +179,8 @@ Pengujian manual yang disarankan mencakup:
 6. Perilaku intervensi soft/hard pada kondisi yang relevan.
 
 Pengujian tersebut merupakan rekomendasi verifikasi, bukan klaim bahwa semua skenario telah berhasil dijalankan.
+
+See the [v2.3.2 validation report](docs/JEDA_UIUX_Handoff_v2_3_2/IMPLEMENTATION_REPORT.md) for the executed checks and remaining device QA.
 
 ## Batasan dan Privasi
 

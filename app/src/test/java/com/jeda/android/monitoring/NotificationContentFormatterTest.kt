@@ -5,27 +5,27 @@ import org.junit.Test
 
 class NotificationContentFormatterTest {
     @Test
-    fun `target foreground status names the monitored app`() {
+    fun `target foreground status does not reveal the monitored app`() {
         val content = NotificationContentFormatter.format(
             enabled = true,
             state = MonitoringState.MONITORING,
             packageName = "com.instagram.android"
         )
 
-        assertEquals("JEDA aktif", content.title)
-        assertEquals("Monitoring Instagram", content.text)
+        assertEquals("JEDA protection is on", content.title)
+        assertEquals("Open JEDA to review protection status.", content.text)
     }
 
     @Test
-    fun `non target foreground status is explicit`() {
+    fun `non target foreground status is neutral`() {
         val content = NotificationContentFormatter.format(
             enabled = true,
             state = MonitoringState.IDLE,
             packageName = "com.whatsapp"
         )
 
-        assertEquals("JEDA aktif", content.title)
-        assertEquals("Tidak memonitor aplikasi ini", content.text)
+        assertEquals("JEDA protection is on", content.title)
+        assertEquals("Open JEDA to review protection status.", content.text)
     }
 
     @Test
@@ -36,7 +36,7 @@ class NotificationContentFormatterTest {
             packageName = null
         )
 
-        assertEquals("JEDA tidak aktif", content.title)
-        assertEquals("Monitoring dihentikan", content.text)
+        assertEquals("JEDA protection is off", content.title)
+        assertEquals("Monitoring stopped.", content.text)
     }
 }

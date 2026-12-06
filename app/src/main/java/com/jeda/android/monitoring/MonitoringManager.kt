@@ -1,147 +1,269 @@
 package com.jeda.android.monitoring
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.app.KeyguardManager
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import com.jeda.android.auth.AuthSessionManager
 import com.jeda.android.data.remote.BackendRepository
 import com.jeda.android.data.remote.BackendSettings
 import com.jeda.android.monitoring.behavior.BehavioralAggregator
 import com.jeda.android.monitoring.behavior.BehavioralSnapshot
 import com.jeda.android.monitoring.behavior.SystemBehaviorClock
+import com.jeda.android.monitoring.intervention.AppPauseCoordinator
 import com.jeda.android.monitoring.intervention.InterventionController
-import com.jeda.android.monitoring.intervention.InterventionCoordinator
+import com.jeda.android.monitoring.intervention.PauseKind
 import com.jeda.android.monitoring.intervention.PrefsTimestampStore
+import com.jeda.android.monitoring.visual.VisualSamplingManager
 import com.jeda.android.ui.intervention.InterventionOverlay
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+
+internal enum class Scoring { WAITING, AVAILABLE, UNAVAILABLE, DISPLAY_UNAVAILABLE }
 
 object MonitoringManager {
     val controller = MonitoringController()
-    val aggregator = BehavioralAggregator()
-
+    internal val aggregator = BehavioralAggregator(clock = object : com.jeda.android.monitoring.behavior.BehaviorClock {
+        override fun nowMillis(): Long = SystemClock.elapsedRealtime()
+    })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var notificationSyncStarted = false
-    private var heartbeatJob: Job? = null
-    private var appContext: Context? = null
-
+    private val pauses = AppPauseCoordinator(SystemClock::elapsedRealtime)
+    private val behaviorGeneration = ObservationGeneration()
+    private val _scrollIntent = MutableStateFlow(true)
+    internal val scrollIntent = _scrollIntent.asStateFlow()
+    private val _scrollStatus = MutableStateFlow(Scoring.WAITING)
+    internal val scrollStatus = _scrollStatus.asStateFlow()
+    private val render = MutableStateFlow<PauseRender?>(null)
+    private var heartbeat: Job? = null
+    private var run: ProtectionRun? = null
+    internal val scopedRun get() = run
+    private var scoring: Job? = null
+    private var behaviorCooldown = 0L
+    private var startedNotifications = false
+    private lateinit var app: Context
     lateinit var interventions: InterventionController
-        private set
-    lateinit var coordinator: InterventionCoordinator
         private set
 
     fun init(context: Context) {
-        if (appContext != null) return
-        val app = context.applicationContext
-        appContext = app
-
+        if (::app.isInitialized) return
+        app = context.applicationContext
         BackendSettings.init(app)
-        interventions = InterventionController(
-            clock = SystemBehaviorClock,
-            store = PrefsTimestampStore(app, "soft_interventions")
-        )
-        coordinator = InterventionCoordinator(aggregator, interventions, SystemBehaviorClock)
-    }
-
-    fun startNotificationSync(context: Context) {
-        if (notificationSyncStarted) return
-        notificationSyncStarted = true
-        val notifications = MonitoringNotificationManager(context.applicationContext)
+        AuthSessionManager.init(app)
+        _scrollIntent.value = prefs().getBoolean("scroll_enabled", true)
+        interventions = InterventionController(SystemBehaviorClock, PrefsTimestampStore(app, "soft_interventions"))
+        ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { if (run != null) stopMonitoring(context) else foreground(null) }
+        }, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
-            combine(
-                controller.enabledFlow,
-                controller.stateFlow,
-                controller.foregroundPackageFlow
-            ) { enabled, state, packageName -> Triple(enabled, state, packageName) }
-                .collect { (enabled, state, packageName) ->
-                    notifications.show(enabled, state, packageName)
-                }
+            AuthSessionManager.sessionFlow.collect {
+                if (!it.isPro) VisualSamplingManager.stopService(app)
+            }
         }
     }
 
-    fun startMonitoring(context: Context) {
+    private fun prefs() = app.getSharedPreferences("jeda_protection_rules", Context.MODE_PRIVATE)
+
+    fun startNotificationSync(context: Context) {
+        if (startedNotifications) return
+        startedNotifications = true
+        val notifications = MonitoringNotificationManager(context.applicationContext)
+        scope.launch {
+            controller.enabledFlow.collect { notifications.show(it, controller.state, null) }
+        }
+    }
+
+    internal fun deviceReady(): Boolean = ::app.isInitialized && JedaAccessibilityService.instance != null &&
+        (run?.isCurrent() ?: GuardPreferences.activityConsent.value) &&
+        com.jeda.android.canDrawOverlays(app)
+
+    internal fun unlocked(): Boolean = app.getSystemService(PowerManager::class.java).isInteractive &&
+        !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    fun startMonitoring(context: Context) { start(context, null) }
+
+    internal fun startScoped(context: Context, session: ProtectionRun): Boolean {
+        if (!com.jeda.android.BuildConfig.DEBUG) return false
+        return start(context, session)
+    }
+
+    private fun start(context: Context, session: ProtectionRun?): Boolean {
         init(context)
+        if (controller.enabled) return false
+        run = session
+        if (!deviceReady()) { run = null; return false }
         controller.start()
-        aggregator.start()
-        coordinator.reset()
-        startHeartbeat()
+        reconcile()
+        heartbeat = scope.launch {
+            while (isActive) {
+                delay(250L)
+                if (!deviceReady()) {
+                    stopMonitoring(app)
+                    break
+                }
+                if (controller.foregroundPackage != null && !unlocked()) foreground(null)
+                reconcile()
+                val completed = aggregator.consumeCompletedWindow() ?: continue
+                if (SystemClock.elapsedRealtime() >= behaviorCooldown && scoring?.isActive != true) submit(completed)
+            }
+        }
+        return controller.enabled
     }
 
     fun stopMonitoring(context: Context) {
         controller.stop()
-        aggregator.stop()
-        if (appContext != null) coordinator.reset()
-        stopHeartbeat()
-        com.jeda.android.monitoring.visual.VisualSamplingManager.stopService(context)
+        heartbeat?.cancel(); heartbeat = null
+        clearBehavior()
+        behaviorCooldown = 0L
+        _scrollStatus.value = Scoring.WAITING
+        pauses.clear()
+        if (render.value != null) event(ProtectionEvent(EventKind.RELEASED))
+        render.value = null
         InterventionOverlay.hide()
+        VisualSamplingManager.stopService(context)
+        val finished = run
+        run = null
+        finished?.event(ProtectionEvent(EventKind.STOPPED))
         MonitoringNotificationManager(context.applicationContext).cancel()
     }
 
-    /**
-     * One second: advances the aggregator, runs the soft-intervention countdown,
-     * syncs the overlay, and submits a snapshot when an observation window rolls.
-     */
-    private fun startHeartbeat() {
-        if (heartbeatJob?.isActive == true) return
-        heartbeatJob = scope.launch {
-     while (isActive) {
-         delay(HEARTBEAT_MILLIS)
-         coordinator.onSecondElapsed()
-         com.jeda.android.monitoring.visual.VisualSamplingManager.onSecondElapsed()
-         syncOverlay()
-         coordinator.onHeartbeat()?.let { submit(it) }
-     }
- }
+    internal fun setScrollEnabled(enabled: Boolean): Boolean {
+        if (!prefs().edit().putBoolean("scroll_enabled", enabled).commit()) return false
+        _scrollIntent.value = enabled
+        if (!enabled) pauses.clear(PauseKind.MINDFUL)
+        _scrollStatus.value = Scoring.WAITING
+        reconcile()
+        return true
     }
 
-    private fun stopHeartbeat() {
-        heartbeatJob?.cancel()
-        heartbeatJob = null
+    internal fun selectionChanged() {
+        _scrollStatus.value = Scoring.WAITING
+        if (VisualSamplingManager.isServiceRunning.value && TargetAppPolicy.rrsPackages.none { selected(it, Guard.VISUAL) })
+            VisualSamplingManager.stopService(app)
+        foreground(controller.foregroundPackage)
     }
 
-    private suspend fun submit(snapshot: BehavioralSnapshot) {
-        BackendRepository.analyzeBehavior(snapshot, BackendSettings.config)
-            .onSuccess {
-                coordinator.onResponseWhileActive(it)
-                syncOverlay()
-            }
-        // A failed submission is intentionally silent. Per NFR-REL-03 the client
-        // stays stable and simply stops scoring until connectivity returns.
+    internal fun foreground(packageName: String?) {
+        if (!controller.enabled) return
+        controller.onForegroundPackage(packageName?.takeIf { selected(it, Guard.SCROLL) || selected(it, Guard.VISUAL) })
+        reconcile()
     }
 
-    fun triggerOverlaySync() {
-        scope.launch(Dispatchers.Main.immediate) {
-            syncOverlay()
+    internal fun scroll(packageName: String) {
+        if (behaviorGeneration.current?.packageName == packageName && canObserveScroll(packageName)) {
+            aggregator.onScrollEvent(packageName)
+            run?.event(ProtectionEvent(EventKind.SCROLL_OBSERVED, Guard.SCROLL))
         }
+    }
+
+    internal fun selected(id: String, guard: Guard): Boolean =
+        run?.allows(id, guard) ?: (guard in TargetAppPolicy.rules.guards(id))
+
+    internal fun backendConfig() = run?.config ?: BackendSettings.config
+    internal fun softCount() = run?.softCount() ?: interventions.softCount()
+    internal fun event(event: ProtectionEvent) { run?.event(event) }
+
+    private fun canObserveScroll(packageName: String) = controller.enabled && (_scrollIntent.value || run != null) &&
+        deviceReady() && unlocked() && controller.foregroundPackage == packageName &&
+        selected(packageName, Guard.SCROLL) && pauses.visible(packageName) == null
+
+    internal fun reconcile() {
+        syncOverlay()
+        val eligible = controller.foregroundPackage?.takeIf(::canObserveScroll)
+        val previous = behaviorGeneration.current
+        if (behaviorGeneration.move(eligible, SystemClock.elapsedRealtime())) {
+            scoring?.cancel(); scoring = null
+            if (eligible == null) aggregator.stop()
+            else {
+                if (previous == null) aggregator.start()
+                aggregator.onForegroundPackage(eligible)
+            }
+        }
+        VisualSamplingManager.reconcile()
+    }
+
+    private fun clearBehavior() {
+        behaviorGeneration.reset()
+        scoring?.cancel(); scoring = null
+        aggregator.stop()
+    }
+
+    private fun submit(snapshot: BehavioralSnapshot) {
+        val stamp = behaviorGeneration.current ?: return
+        if (snapshot.foregroundPackage != stamp.packageName || !canObserveScroll(stamp.packageName)) return
+        val config = backendConfig()
+        val session = run
+        val id = snapshot.requestId
+        scoring = scope.launch {
+            val startedAt = SystemClock.elapsedRealtime()
+            session?.event(ProtectionEvent(EventKind.REQUEST, Guard.SCROLL, correlation = id))
+            val result = BackendRepository.analyzeBehavior(snapshot.copy(sessionId = stamp.session, softInterventionCount24h = softCount()), config)
+            if (!behaviorGeneration.accepts(stamp) || !canObserveScroll(stamp.packageName) || config != backendConfig() || run !== session) {
+                session?.event(ProtectionEvent(EventKind.STALE, Guard.SCROLL, correlation = id))
+                return@launch
+            }
+            val response = result.getOrNull()
+            val decision = PauseDecision.scroll(response)
+            session?.event(ProtectionEvent(EventKind.RESPONSE, Guard.SCROLL, response?.fds, decision.pauseSeconds,
+                SystemClock.elapsedRealtime() - startedAt, decision.valid, id, response?.action))
+            _scrollStatus.value = if (decision.valid) Scoring.AVAILABLE else Scoring.UNAVAILABLE
+            if (decision.pauseSeconds != null && pauses.offer(PauseKind.MINDFUL, stamp.packageName, decision.pauseSeconds)) {
+                behaviorCooldown = SystemClock.elapsedRealtime() + 60_000L
+                reconcile()
+            }
+        }
+    }
+
+    internal fun extendedPause(packageName: String, seconds: Int) {
+        if (deviceReady() && unlocked() && controller.foregroundPackage == packageName &&
+            pauses.offer(PauseKind.EXTENDED, packageName, seconds)) reconcile()
+    }
+
+    internal fun blocksCapture(packageName: String): Boolean = pauses.visible(packageName) != null || render.value != null
+
+    internal fun clearVisualPause() {
+        pauses.clear(PauseKind.EXTENDED)
+        syncOverlay()
     }
 
     private fun syncOverlay() {
-        val context = appContext ?: return
-        val softState = coordinator.stateFlow.value
-        val hardState = com.jeda.android.monitoring.visual.VisualSamplingManager.hardInterventionState.value
-        val isIntervention = hardState.active || softState.active
-        val isCooldown = coordinator.isCooldownActive
-
-        controller.updateMonitoringState(
-            isInterventionActive = isIntervention,
-            isCooldown = isCooldown
-        )
-
-        android.util.Log.d("JEDA_OVERLAY", "syncOverlay: isIntervention=$isIntervention, hardActive=${hardState.active}, remaining=${hardState.remainingSeconds}")
-
-        if (isIntervention) {
-            InterventionOverlay.show(
-                context = context,
-                softState = coordinator.stateFlow,
-                hardState = com.jeda.android.monitoring.visual.VisualSamplingManager.hardInterventionState
-            )
-        } else {
-            InterventionOverlay.hide()
+        if (::app.isInitialized && controller.enabled && deviceReady() && unlocked()) {
+            val current = pauses.current()
+            if (current?.kind == PauseKind.EXTENDED && !VisualSamplingManager.canRestrict(current.packageName)) pauses.clear(PauseKind.EXTENDED)
+            if (current?.kind == PauseKind.MINDFUL && ((run == null && !_scrollIntent.value) || !selected(current.packageName, Guard.SCROLL))) pauses.clear(PauseKind.MINDFUL)
+            val pause = pauses.visible(controller.foregroundPackage)
+            if (pause != null) {
+                render.value = PauseRender(pause, pause.remaining(SystemClock.elapsedRealtime()))
+                if (InterventionOverlay.show(app, render,
+                        onDrawn = { drawn ->
+                            if (pauses.visible(controller.foregroundPackage) === drawn && pauses.acknowledge(drawn)) {
+                                val active = run
+                                if (active == null) {
+                                    if (drawn.kind == PauseKind.MINDFUL) interventions.recordSoftIntervention()
+                                    GuardHistory.record(drawn.kind, drawn.packageName)
+                                } else active.event(ProtectionEvent(EventKind.DISPLAYED,
+                                    if (drawn.kind == PauseKind.MINDFUL) Guard.SCROLL else Guard.VISUAL, durationSeconds = drawn.seconds))
+                            }
+                        },
+                        onLeave = { drawn ->
+                            if (pauses.visible(controller.foregroundPackage) === drawn) {
+                                foreground(null)
+                                JedaAccessibilityService.sendHome()
+                            }
+                        }, onStop = { stopMonitoring(app) }, qaLabel = if (run != null) "Live protection" else null)) return
+                if (pause.kind == PauseKind.MINDFUL) _scrollStatus.value = Scoring.DISPLAY_UNAVAILABLE
+                else VisualSamplingManager.markDisplayUnavailable()
+                event(ProtectionEvent(EventKind.DISPLAY_FAILED, if (pause.kind == PauseKind.MINDFUL) Guard.SCROLL else Guard.VISUAL))
+                pauses.clear()
+            }
         }
+        if (render.value != null) event(ProtectionEvent(EventKind.RELEASED))
+        render.value = null
+        InterventionOverlay.hide()
     }
-
-    private const val HEARTBEAT_MILLIS = 1_000L
 }
+
+internal data class PauseRender(val pause: AppPauseCoordinator.Pause, val remaining: Int)

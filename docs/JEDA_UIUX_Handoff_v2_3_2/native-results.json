@@ -1,0 +1,560 @@
+{
+  "verified_emulator_apk_sha256": "26eb2094f464a60e5c67cdcbf9f443e75d1ec35d92d574c0dbd03cad2e5d8778",
+  "width_probes": [
+    {
+      "width_dp": 320.0,
+      "font_scale": 2.0,
+      "dpi": 360,
+      "review_permissions_height_dp": 81.8,
+      "tabs_bounds": {
+        "Home": [
+          48,
+          1375,
+          193,
+          1438
+        ],
+        "Apps": [
+          298,
+          1375,
+          422,
+          1438
+        ],
+        "Profile": [
+          521,
+          1375,
+          680,
+          1438
+        ]
+      }
+    },
+    {
+      "width_dp": 360.0,
+      "font_scale": 1.0,
+      "dpi": 320,
+      "review_permissions_height_dp": 52.0,
+      "tabs_bounds": {
+        "Home": [
+          88,
+          1422,
+          153,
+          1450
+        ],
+        "Apps": [
+          333,
+          1422,
+          387,
+          1450
+        ],
+        "Profile": [
+          565,
+          1422,
+          635,
+          1450
+        ]
+      }
+    },
+    {
+      "width_dp": 390.5,
+      "font_scale": 1.3,
+      "dpi": 295,
+      "review_permissions_height_dp": 52.1,
+      "tabs_bounds": {
+        "Home": [
+          83,
+          1426,
+          158,
+          1460
+        ],
+        "Apps": [
+          328,
+          1426,
+          393,
+          1460
+        ],
+        "Profile": [
+          559,
+          1426,
+          641,
+          1460
+        ]
+      }
+    },
+    {
+      "width_dp": 411.4,
+      "font_scale": 1.0,
+      "dpi": 280,
+      "review_permissions_height_dp": 52.0,
+      "tabs_bounds": {
+        "Home": [
+          92,
+          1439,
+          148,
+          1463
+        ],
+        "Apps": [
+          336,
+          1439,
+          385,
+          1463
+        ],
+        "Profile": [
+          570,
+          1439,
+          630,
+          1463
+        ]
+      }
+    }
+  ],
+  "auth_heading_contrast": {
+    "12-sign-in": {
+      "foreground": [
+        248,
+        250,
+        252
+      ],
+      "background": [
+        15,
+        20,
+        25
+      ],
+      "ratio": 17.69
+    },
+    "13-register": {
+      "foreground": [
+        248,
+        250,
+        252
+      ],
+      "background": [
+        15,
+        20,
+        25
+      ],
+      "ratio": 17.69
+    }
+  },
+  "anchors": {
+    "11-profile": {
+      "anchor": "Sign in or register",
+      "bounds": [
+        263,
+        413,
+        458,
+        448
+      ]
+    },
+    "12-sign-in": {
+      "anchor": "Welcome back.",
+      "bounds": [
+        209,
+        401,
+        512,
+        453
+      ]
+    },
+    "13-register": {
+      "anchor": "Make JEDA yours.",
+      "bounds": [
+        179,
+        401,
+        542,
+        453
+      ]
+    },
+    "14-settings": {
+      "anchor": "About JEDA",
+      "bounds": [
+        121,
+        966,
+        275,
+        1000
+      ]
+    },
+    "15-developer": {
+      "anchor": "Customer simulation",
+      "bounds": [
+        121,
+        418,
+        390,
+        452
+      ]
+    },
+    "16-simulation": {
+      "anchor": "Enter customer preview",
+      "bounds": [
+        229,
+        940,
+        491,
+        970
+      ]
+    },
+    "17-preview-home": {
+      "anchor": "Exit preview",
+      "bounds": [
+        543,
+        163,
+        676,
+        198
+      ]
+    },
+    "18-preview-apps-free": {
+      "anchor": "Content protection",
+      "bounds": [
+        121,
+        864,
+        363,
+        898
+      ]
+    },
+    "19-picker-active": {
+      "anchor": "Add apps",
+      "bounds": [
+        121,
+        247,
+        687,
+        303
+      ]
+    },
+    "21-app-detail": {
+      "anchor": "Protection configured",
+      "bounds": [
+        143,
+        396,
+        381,
+        426
+      ]
+    },
+    "22-preview-profile-week": {
+      "anchor": "Guest user",
+      "bounds": [
+        184,
+        373,
+        344,
+        412
+      ]
+    },
+    "23-insights-free": {
+      "anchor": "Insights",
+      "bounds": [
+        121,
+        247,
+        687,
+        303
+      ]
+    },
+    "25-active-membership": {
+      "anchor": "Configure Visual Guard",
+      "bounds": [
+        121,
+        589,
+        419,
+        623
+      ]
+    },
+    "26-setup-from-membership": {
+      "anchor": "Master preference",
+      "bounds": [
+        33,
+        727,
+        227,
+        755
+      ]
+    },
+    "27-premium-apps": {
+      "anchor": "Visual Guard preferences",
+      "bounds": [
+        121,
+        864,
+        448,
+        898
+      ]
+    },
+    "28-visual-sheet": {
+      "anchor": "Configure Visual Guard",
+      "bounds": [
+        232,
+        1259,
+        488,
+        1289
+      ]
+    },
+    "29-setup-from-apps": {
+      "anchor": "Master preference",
+      "bounds": [
+        33,
+        727,
+        227,
+        755
+      ]
+    },
+    "30-onboarding-1": {
+      "anchor": "A little more intention.",
+      "bounds": [
+        140,
+        641,
+        581,
+        693
+      ]
+    },
+    "31-onboarding-2": {
+      "anchor": "Choose your protection",
+      "bounds": [
+        59,
+        484,
+        406,
+        523
+      ]
+    },
+    "32-onboarding-3": {
+      "anchor": "Choose preview apps",
+      "bounds": [
+        33,
+        462,
+        260,
+        490
+      ]
+    },
+    "33-onboarding-4": {
+      "anchor": "Simulate permissions granted",
+      "bounds": [
+        550,
+        661,
+        646,
+        749
+      ]
+    },
+    "34-preview-running": {
+      "anchor": "Protection preview running",
+      "bounds": [
+        93,
+        532,
+        627,
+        584
+      ]
+    },
+    "38-qa-protection": {
+      "anchor": "UI preview",
+      "bounds": [
+        77,
+        582,
+        606,
+        617
+      ]
+    },
+    "width-320-home-2.0": {
+      "anchor": "Review permissions",
+      "bounds": [
+        127,
+        1082,
+        593,
+        1230
+      ]
+    },
+    "width-360-home-1.0": {
+      "anchor": "Review permissions",
+      "bounds": [
+        235,
+        666,
+        485,
+        699
+      ]
+    },
+    "width-390-home-1.3": {
+      "anchor": "Review permissions",
+      "bounds": [
+        208,
+        646,
+        513,
+        686
+      ]
+    },
+    "width-412-home-1.0": {
+      "anchor": "Review permissions",
+      "bounds": [
+        254,
+        565,
+        467,
+        594
+      ]
+    },
+    "43-device-permissions": {
+      "anchor": "How Scroll Guard works",
+      "bounds": [
+        59,
+        279,
+        414,
+        318
+      ]
+    },
+    "44-personal-goals": {
+      "anchor": "Save goals",
+      "bounds": [
+        301,
+        1394,
+        420,
+        1424
+      ]
+    },
+    "45-privacy": {
+      "anchor": "Keep activity history",
+      "bounds": [
+        550,
+        411,
+        646,
+        499
+      ]
+    },
+    "46-help": {
+      "anchor": "Using JEDA",
+      "bounds": [
+        59,
+        279,
+        233,
+        318
+      ]
+    },
+    "47-visual-info": {
+      "anchor": "Screen sharing and processing",
+      "bounds": [
+        59,
+        603,
+        517,
+        642
+      ]
+    },
+    "48-about": {
+      "anchor": "Developer settings",
+      "bounds": [
+        121,
+        532,
+        363,
+        566
+      ]
+    },
+    "49-preview-plans": {
+      "anchor": "Personal protection.",
+      "bounds": [
+        158,
+        524,
+        562,
+        576
+      ]
+    },
+    "50-preview-checkout": {
+      "anchor": "Run simulated checkout",
+      "bounds": [
+        227,
+        1394,
+        494,
+        1424
+      ]
+    },
+    "51-preview-welcome": {
+      "anchor": "Welcome to Shield+",
+      "bounds": [
+        164,
+        524,
+        556,
+        576
+      ]
+    },
+    "long_app_320": {
+      "label_bounds_px": [
+        172,
+        1103,
+        598,
+        1292
+      ]
+    }
+  },
+  "clips": {
+    "membership-setup": {
+      "avg_frame_rate": "20000/9149",
+      "duration": "8.234089",
+      "nb_frames": "18"
+    },
+    "simulation-entry-exit": {
+      "avg_frame_rate": "1440/257",
+      "duration": "4.997222",
+      "nb_frames": "28"
+    },
+    "real-auth": {
+      "avg_frame_rate": "2790000/524347",
+      "duration": "5.826078",
+      "nb_frames": "31"
+    },
+    "real-auth-scale-zero": {
+      "avg_frame_rate": "33750/20563",
+      "duration": "5.483456",
+      "nb_frames": "9"
+    },
+    "rapid-tabs": {
+      "avg_frame_rate": "2790000/375187",
+      "duration": "4.168744",
+      "nb_frames": "31"
+    }
+  },
+  "files": [
+    "00-baseline-home.png",
+    "01-baseline-profile.png",
+    "02-baseline-auth.png",
+    "10-home.png",
+    "11-profile.png",
+    "12-sign-in.png",
+    "13-register.png",
+    "14-settings.png",
+    "15-developer.png",
+    "16-simulation.png",
+    "17-preview-home.png",
+    "18-preview-apps-free.png",
+    "19-picker-active.png",
+    "20-picker-completed.png",
+    "21-app-detail.png",
+    "22-preview-profile-week.png",
+    "23-insights-free.png",
+    "24-premium-profile.png",
+    "25-active-membership.png",
+    "26-setup-from-membership.png",
+    "27-premium-apps.png",
+    "28-visual-sheet.png",
+    "29-setup-from-apps.png",
+    "30-onboarding-1.png",
+    "31-onboarding-2.png",
+    "32-onboarding-3.png",
+    "33-onboarding-4.png",
+    "34-preview-running.png",
+    "35-insights-visual-hidden.png",
+    "36-insights-visual-revealed.png",
+    "37-insights-after-conceal.png",
+    "38-qa-protection.png",
+    "39-fds-decimal.png",
+    "40-rrs-decimal.png",
+    "41-auth-320dp-200pct-error-ime.png",
+    "42-register-validation.png",
+    "43-device-permissions.png",
+    "44-personal-goals.png",
+    "45-privacy.png",
+    "46-help.png",
+    "47-visual-info.png",
+    "48-about.png",
+    "49-preview-plans.png",
+    "50-preview-checkout.png",
+    "51-preview-welcome.png",
+    "52-apps-long-label-320dp-200pct.png",
+    "baseline-real-auth.mp4",
+    "membership-setup.mp4",
+    "rapid-tabs.mp4",
+    "real-auth-scale-zero.mp4",
+    "real-auth.mp4",
+    "simulation-entry-exit.mp4",
+    "width-320-home-2.0.png",
+    "width-360-home-1.0.png",
+    "width-390-home-1.3.png",
+    "width-412-home-1.0.png"
+  ],
+  "selected_real_stores_unmodified": 4,
+  "projection_observed_active": false,
+  "restored_font_density_and_scales": true,
+  "auth_320_email_error_ime_visible": true
+}

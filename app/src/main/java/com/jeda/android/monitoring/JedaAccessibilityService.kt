@@ -4,25 +4,31 @@ import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
 
 class JedaAccessibilityService : AccessibilityService() {
-    override fun onCreate() {
-        super.onCreate()
+    override fun onServiceConnected() {
+        super.onServiceConnected()
         instance = this
     }
 
     override fun onDestroy() {
-        instance = null
+        if (instance === this) {
+            instance = null
+            if (MonitoringManager.controller.enabledFlow.value) {
+                MonitoringManager.stopMonitoring(applicationContext)
+            }
+        }
         super.onDestroy()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val packageName = event?.packageName?.toString() ?: return
+        if (!MonitoringManager.controller.enabled) return
+        event ?: return
+        val packageName = event.packageName?.toString()
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                MonitoringManager.controller.onForegroundPackage(packageName)
-                MonitoringManager.aggregator.onForegroundPackage(packageName)
+                MonitoringManager.foreground(packageName)
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                MonitoringManager.aggregator.onScrollEvent(packageName)
+                packageName?.let(MonitoringManager::scroll)
             }
         }
     }
@@ -32,7 +38,7 @@ class JedaAccessibilityService : AccessibilityService() {
      * calls this whenever another accessibility service takes priority — wiring it
      * to stop would let an unrelated service silently end a monitoring session.
      */
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() { MonitoringManager.foreground(null) }
 
     companion object {
         var instance: JedaAccessibilityService? = null

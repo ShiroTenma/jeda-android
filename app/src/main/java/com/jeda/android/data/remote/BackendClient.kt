@@ -1,5 +1,6 @@
 package com.jeda.android.data.remote
 
+import com.jeda.android.BuildConfig
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -17,19 +18,28 @@ object BackendClient {
 
     @Synchronized
     fun api(config: BackendConfig): JedaApi {
+        require(config.isUsable) { "Enter a valid hostname and port." }
+        require(BuildConfig.DEBUG || config.useHttps) { "This build requires HTTPS." }
         cachedApi?.takeIf { cachedConfig == config }?.let { return it }
 
         val client = OkHttpClient.Builder()
             .connectTimeout(config.timeoutSeconds.toLong(), TimeUnit.SECONDS)
+            .callTimeout(config.timeoutSeconds.toLong(), TimeUnit.SECONDS)
             .readTimeout(config.timeoutSeconds.toLong(), TimeUnit.SECONDS)
             .writeTimeout(config.timeoutSeconds.toLong(), TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .addInterceptor { chain ->
-                val request = if (config.token.isBlank()) {
+                val path = chain.request().url.encodedPath
+                if (!config.useHttps && (path.startsWith("/api/auth/") || path.startsWith("/api/subscription/"))) {
+                    throw java.io.IOException("Account actions require HTTPS")
+                }
+                val request = if (config.token.isBlank() || chain.request().header("Authorization") != null) {
                     chain.request()
                 } else {
                     chain.request().newBuilder()
-                        .addHeader("Authorization", "Bearer ${config.token}")
+                        .header("Authorization", "Bearer ${config.token}")
                         .build()
                 }
                 chain.proceed(request)

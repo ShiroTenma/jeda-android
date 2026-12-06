@@ -1,228 +1,358 @@
 package com.jeda.android
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import android.media.projection.MediaProjectionManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import com.jeda.android.monitoring.visual.VisualSamplingManager
-import com.jeda.android.ui.visual.VisualSamplingCard
+import com.jeda.android.auth.AuthSessionManager
+import com.jeda.android.data.remote.BackendConfig
 import com.jeda.android.data.remote.BackendRepository
 import com.jeda.android.data.remote.BackendSettings
-import com.jeda.android.monitoring.MonitoringManager
-import com.jeda.android.monitoring.MonitoringState
-import com.jeda.android.ui.dashboard.HeroFocusCard
-import com.jeda.android.ui.dashboard.StatusPill
-import com.jeda.android.ui.dashboard.WellbeingMetersCard
-import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import com.jeda.android.ui.dashboard.ShieldScreen
+import com.jeda.android.monitoring.*
+import com.jeda.android.monitoring.visual.VisualSamplingManager
+import com.jeda.android.ui.auth.AccountForm
+import com.jeda.android.ui.customer.*
 import com.jeda.android.ui.navigation.Screen
-import com.jeda.android.ui.rules.RulesScreen
-import com.jeda.android.ui.settings.SettingsScreen
+import com.jeda.android.qa.DeveloperEntry
 import com.jeda.android.ui.theme.JEDATheme
 import kotlinx.coroutines.launch
 
+private data class RootScene(val page: RootPage, val preview: CustomerPreview?)
+
 class MainActivity : ComponentActivity() {
+    private var previewActive = false
+    private var refresh: Job? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MonitoringManager.startNotificationSync(applicationContext)
-        requestNotificationPermissionIfNeeded()
         enableEdgeToEdge()
         setContent {
             JEDATheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    MainScreen(modifier = Modifier.padding(innerPadding))
+                val session by AuthSessionManager.sessionFlow.collectAsState()
+                var auth by rememberSaveable { mutableStateOf(false) }
+                var register by rememberSaveable { mutableStateOf(false) }
+                val holder = rememberSaveableStateHolder()
+                var preview by remember { mutableStateOf<CustomerPreview?>(null) }
+                val scene = RootScene(when {
+                    preview != null -> RootPage.Preview
+                    auth && register -> RootPage.Register
+                    auth -> RootPage.SignIn
+                    else -> RootPage.Customer
+                }, preview)
+                val navigation = updateTransition(scene, label = "JEDA mode and account")
+                JedaPageMotion(navigation, motion = { from, to -> rootMotion(from.page, to.page) }) { shown ->
+                    val demo = shown.preview
+                    when (shown.page) {
+                        RootPage.Preview -> if (demo != null) CustomerScreen(account = {}, notify = {}, save = {}, preview = demo, exit = {
+                            demo.stop(); preview = null; previewActive = false
+                        })
+                        RootPage.SignIn -> AccountForm(false, { auth = false }, { register = true }, { auth = false })
+                        RootPage.Register -> AccountForm(true, { register = false }, { register = false }, { auth = false; register = false })
+                        RootPage.Customer -> holder.SaveableStateProvider("customer") {
+                            CustomerScreen(
+                                account = {
+                                    if (!session.isLoggedIn || session.isGuest) { register = false; auth = true }
+                                    else lifecycleScope.launch {
+                                        if (!AuthSessionManager.signOut(applicationContext)) Toast.makeText(this@MainActivity,
+                                            "Signed out here. The server did not confirm sign-out.", Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                notify = ::requestNotificationPermissionIfNeeded,
+                                save = { lifecycleScope.launch { saveServer(it) } },
+                                enter = { demo ->
+                                    if (!MonitoringManager.controller.enabled && !VisualSamplingManager.isServiceRunning.value) {
+                                        refresh?.cancel(); previewActive = true; preview = demo
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!previewActive) { refresh?.cancel(); refresh = lifecycleScope.launch { AuthSessionManager.refreshSession(applicationContext) } }
+    }
+
+    private suspend fun saveServer(next: BackendConfig) {
+        if (!BuildConfig.DEBUG || next == BackendSettings.config) return
+        val changesServer = BackendSettings.config.baseUrl != next.baseUrl
+        MonitoringManager.stopMonitoring(applicationContext)
+        if (changesServer && AuthSessionManager.sessionFlow.value.token != null) {
+            AuthSessionManager.signOut(applicationContext) { BackendSettings.update(applicationContext, next) }
+        } else BackendSettings.update(applicationContext, next)
+        BackendRepository.checkHealth(BackendSettings.config)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                NOTIFICATION_PERMISSION_REQUEST
-            )
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2001)
         }
-    }
-
-    companion object {
-        private const val NOTIFICATION_PERMISSION_REQUEST = 2001
     }
 }
 
 @Composable
-fun MainScreen(modifier: Modifier = Modifier) {
+private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (BackendConfig) -> Unit,
+    preview: CustomerPreview? = null, exit: () -> Unit = {}, enter: (CustomerPreview) -> Unit = {}) {
+    val pageActive = LocalPageActive.current
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
-    val controller = MonitoringManager.controller
-    val monitoringState by controller.stateFlow.collectAsState()
-    val monitoringEnabled by controller.enabledFlow.collectAsState()
-    val behaviorMetrics by MonitoringManager.aggregator.metricsFlow.collectAsState()
-
-    var accessibilityEnabled by remember {
-        mutableStateOf(isAccessibilityServiceEnabled(context))
-    }
-    var canDrawOverlays by remember { mutableStateOf(canDrawOverlays(context)) }
-    val backendConfig by BackendSettings.configFlow.collectAsState()
-    val backendStatus by BackendRepository.statusFlow.collectAsState()
-    val isVisualServiceRunning by VisualSamplingManager.isServiceRunning.collectAsState()
-
-    var currentScreen by remember { mutableStateOf<Screen>(Screen.Shield) }
-
-    val mediaProjectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
-            VisualSamplingManager.startService(context, result.resultCode, result.data!!)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val session = preview?.session ?: AuthSessionManager.sessionFlow.collectAsState().value
+    val started = preview?.running ?: MonitoringManager.controller.enabledFlow.collectAsState().value
+    val scrollOn = preview?.scrollOn ?: MonitoringManager.scrollIntent.collectAsState().value
+    val scrollStatus = if (preview != null) Scoring.WAITING else MonitoringManager.scrollStatus.collectAsState().value
+    val visualStatus = if (preview != null) Scoring.WAITING else VisualSamplingManager.status.collectAsState().value
+    val visualRunning = preview == null && VisualSamplingManager.isServiceRunning.collectAsState().value
+    val visualStarting = preview == null && VisualSamplingManager.starting.collectAsState().value
+    val rules = TargetAppPolicy.rules
+    val selection = preview?.selections ?: rules.selection.collectAsStateWithLifecycle().value
+    val consent = preview?.consent ?: GuardPreferences.activityConsent.collectAsState().value
+    val config = if (preview == null) BackendSettings.configFlow.collectAsState().value else null
+    var realAccess by remember { mutableStateOf(preview == null && isAccessibilityServiceEnabled(context)) }
+    var realOverlay by remember { mutableStateOf(preview == null && canDrawOverlays(context)) }
+    var realApps by remember { mutableStateOf(if (preview == null) supportedApps(context) else emptyList()) }
+    val access = preview?.ready ?: realAccess
+    val overlay = preview?.ready ?: realOverlay
+    val installed = preview?.apps ?: realApps
+    var screen by rememberSaveable { mutableStateOf(if (preview?.onboarding == true) Screen.Onboarding else Screen.Home) }
+    var trail by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var showVisualDetails by rememberSaveable { mutableStateOf(false) }
+    val activeScreen = screen.takeUnless { it.internalOnly && (!BuildConfig.DEBUG || preview != null) } ?: Screen.About
+    var backwards by remember { mutableStateOf(false) }
+    var detailId by rememberSaveable { mutableStateOf("") }
+    var todayInsights by rememberSaveable { mutableStateOf(false) }
+    var editorKey by rememberSaveable { mutableIntStateOf(0) }
+    val snackbar = remember { SnackbarHostState() }
+    val feedbackScope = rememberCoroutineScope()
+    var feedbackJob by remember { mutableStateOf<Job?>(null) }
+    fun feedback(message: String, undo: (() -> Unit)? = null) {
+        val tone = when {
+            message.startsWith("Couldn’t") -> FeedbackTone.Error
+            message.startsWith("No apps") || message.contains("unavailable") || message.contains("not restored") -> FeedbackTone.Neutral
+            else -> FeedbackTone.Success
+        }
+        feedbackJob?.cancel()
+        feedbackJob = feedbackScope.launch {
+            val answer = snackbar.showSnackbar(JedaFeedback(message, tone, if (undo != null) "Undo" else null))
+            if (answer == SnackbarResult.ActionPerformed) undo?.invoke()
         }
     }
-
-    DisposableEffect(lifecycleOwner, context) {
+    val go: (Screen) -> Unit = { if (activeScreen != it) { backwards = false; screen = it; trail = arrayListOf() } }
+    val openChild: (Screen) -> Unit = {
+        if (it != activeScreen) {
+            backwards = false
+            if (it == Screen.AddApps || it == Screen.Goals || it == Screen.Insights) editorKey++
+            trail = ArrayList(trail + activeScreen.name); screen = it
+        }
+    }
+    val detail: (String) -> Unit = { detailId = it; openChild(Screen.AppDetail) }
+    val back: () -> Unit = {
+        backwards = true
+        screen = trail.lastOrNull()?.let(Screen::valueOf) ?: activeScreen.parent ?: Screen.Home
+        trail = ArrayList(trail.dropLast(1))
+    }
+    val holder = rememberSaveableStateHolder()
+    val qaVisual = if (preview != null) preview.premium else BuildConfig.DEBUG && session.isPro
+    val canConfigureVisual = preview?.premium ?: (qaVisual && config?.useHttps == true && config.token.isNotBlank())
+    fun visualNow() = BuildConfig.DEBUG && AuthSessionManager.sessionFlow.value.isPro &&
+        BackendSettings.config.useHttps && BackendSettings.config.token.isNotBlank()
+    fun removed(id: String, prior: AppSelection) {
+        if (activeScreen == Screen.AppDetail) back()
+        val consentAtRemoval = consent
+        feedback("${appName(id)} removed") {
+            if (preview != null) {
+                if (preview.restore(id, prior)) feedback("Preview selection restored") else feedback("Couldn’t restore preview selection")
+            } else if (consentAtRemoval && !GuardPreferences.activityConsent.value) feedback("Selection was not restored after consent was withdrawn")
+            else if (rules.restore(id, prior, visualNow())) {
+                MonitoringManager.selectionChanged(); feedback("${appName(id)} restored")
+            } else feedback("Couldn’t restore ${appName(id)}")
+        }
+    }
+    val change: (String, Guard, Boolean) -> Unit = { id, guard, enabled ->
+        val prior = if (preview != null) preview.selections.rows[id] else rules.selection.value.rows[id]
+        if (preview != null) {
+            if (!preview.change(id, guard, enabled)) feedback("Couldn’t save preview selection")
+            else if (!enabled && prior != null && preview.selections.rows[id] == null) removed(id, prior)
+        } else if (!rules.change(id, guard, enabled, visualNow())) feedback("Couldn’t save app preferences")
+        else {
+            MonitoringManager.selectionChanged()
+            if (!enabled && prior != null && rules.guards(id).isEmpty()) removed(id, prior)
+        }
+    }
+    val ready = consent && access && overlay
+    val scrollCount = installed.count { Guard.SCROLL in selection.selected(it.id, it.installedAt) }
+    val stop: () -> Unit = { if (preview != null) preview.stop() else MonitoringManager.stopMonitoring(context) }
+    val stopVisual: () -> Unit = { if (preview == null) VisualSamplingManager.stopService(context) }
+    val start: () -> Unit = {
+        if (preview != null) preview.start() else {
+            MonitoringManager.startMonitoring(context)
+            if (MonitoringManager.controller.enabled) notify()
+            else Toast.makeText(context, "Android Accessibility is not connected yet. Review device permissions and try again.", Toast.LENGTH_LONG).show()
+        }
+    }
+    BackHandler(pageActive && (preview != null || activeScreen.parent != null || trail.isNotEmpty())) {
+        if (preview != null && (activeScreen in Screen.tabs || activeScreen == Screen.Onboarding)) exit() else back()
+    }
+    if (preview == null && pageActive) DisposableEffect(lifecycle, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                accessibilityEnabled = isAccessibilityServiceEnabled(context)
-                canDrawOverlays = canDrawOverlays(context)
+                realAccess = isAccessibilityServiceEnabled(context)
+                realOverlay = canDrawOverlays(context)
+                realApps = supportedApps(context)
+                if (!realAccess || !realOverlay) stop()
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        bottomBar = {
-            NavigationBar(
-                containerColor = Color(0xFF0F172A)
-            ) {
-                listOf(Screen.Shield, Screen.Rules, Screen.Settings).forEach { screen ->
-                    NavigationBarItem(
-                        selected = currentScreen == screen,
-                        onClick = { currentScreen = screen },
-                        icon = { Icon(screen.icon, contentDescription = screen.title) },
-                        label = { Text(screen.title) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color(0xFF10B981),
-                            selectedTextColor = Color(0xFF10B981),
-                            indicatorColor = Color(0x3310B981),
-                            unselectedIconColor = Color(0xFF64748B),
-                            unselectedTextColor = Color(0xFF64748B)
-                        )
-                    )
+        val packages = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.data?.schemeSpecificPart in TargetAppPolicy.rrsPackages) {
+                    realApps = supportedApps(context)
+                    MonitoringManager.selectionChanged()
                 }
             }
         }
-    ) { innerPadding ->
-        when (currentScreen) {
-            Screen.Shield -> ShieldScreen(
-                context = context,
-                controller = controller,
-                monitoringEnabled = monitoringEnabled,
-                monitoringState = monitoringState,
-                foregroundApp = controller.foregroundPackageFlow.collectAsState().value,
-                isVisualServiceRunning = isVisualServiceRunning,
-                behaviorMetrics = behaviorMetrics,
-                backendStatus = backendStatus,
-                accessibilityEnabled = accessibilityEnabled,
-                canDrawOverlays = canDrawOverlays,
-                mediaProjectionLauncher = mediaProjectionLauncher,
-                onOpenAccessibility = { openAccessibilitySettings(context) },
-                onOpenOverlay = { openOverlaySettings(context) },
-                modifier = Modifier.padding(innerPadding)
-            )
-            Screen.Rules -> RulesScreen(
-                modifier = Modifier.padding(innerPadding)
-            )
-            Screen.Settings -> SettingsScreen(
-                accessibilityOk = accessibilityEnabled,
-                overlayOk = canDrawOverlays,
-                backendConfig = backendConfig,
-                backendStatus = backendStatus,
-                onOpenAccessibility = { openAccessibilitySettings(context) },
-                onOpenOverlay = { openOverlaySettings(context) },
-                onSaveConfig = { BackendSettings.update(context, it) },
-                onTestBackend = {
-                    scope.launch {
-                        BackendRepository.checkHealth(BackendSettings.config)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(context, packages, filter, ContextCompat.RECEIVER_EXPORTED)
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); context.unregisterReceiver(packages) }
+    }
+
+    val navigation = updateTransition(activeScreen, label = "customer navigation")
+    CompositionLocalProvider(LocalPreviewActivity provides preview?.activity) {
+    Scaffold(topBar = {
+        if (preview != null) Surface(color = MaterialTheme.colorScheme.surface) {
+            Row(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Note("QA customer preview · Demo", Modifier.weight(1f), tint = attentionColor())
+                TextButton(exit, Modifier.heightIn(min = JedaSize.Touch)) { Text("Exit preview") }
+            }
+        }
+    }, snackbarHost = { JedaSnackbarHost(snackbar) }, bottomBar = {
+        if (activeScreen in Screen.tabs) JedaTabs(activeScreen, navigation, go)
+    }) { inset ->
+        JedaPageMotion(navigation, Modifier.padding(inset).consumeWindowInsets(inset),
+            motion = { from, to -> customerMotion(from, to, backwards) }) { destination ->
+        val m = Modifier.fillMaxSize()
+        val routeActive = LocalPageActive.current
+        val key = when (destination) {
+            Screen.AddApps, Screen.Goals, Screen.Insights -> "${destination.name}:$editorKey"
+            Screen.AppDetail -> "${destination.name}:$detailId"
+            else -> destination.name
+        }
+        holder.SaveableStateProvider(key) {
+            when (destination) {
+                Screen.Home -> HomePage(m, started, ready, scrollOn, scrollCount, scrollStatus, visualRunning, visualStarting, visualStatus,
+                    start, stop, { openChild(Screen.Permissions) }, { go(Screen.Apps) }, { if (preview != null) preview.toggleScroll() else if (!MonitoringManager.setScrollEnabled(!scrollOn)) feedback("Couldn’t save Scroll Guard preference") },
+                    { showVisualDetails = true }, { todayInsights = true; openChild(Screen.Insights) }, { openChild(Screen.Privacy) },
+                    qaVisual, routeActive, preview)
+                Screen.Apps -> AppsPage(m, installed, selection, canConfigureVisual, change,
+                    { openChild(Screen.AddApps) }, detail, { showVisualDetails = true })
+                Screen.AddApps -> AddAppsPage(m, installed, selection, canConfigureVisual, back) { ids ->
+                    val added = if (preview != null) preview.add(ids) else rules.add(ids, visualNow())
+                    when {
+                        added == null -> feedback("Couldn’t save apps. Try again.")
+                        added.isEmpty() -> feedback("No apps added. Check which apps are available.")
+                        else -> {
+                            if (preview == null) MonitoringManager.selectionChanged(); back()
+                            val summary = if (added.size == 1) "${installed.find { it.id == added.first() }?.label ?: appName(added.first())} added" else "${added.size} apps added"
+                            feedback(if (added.size == ids.size) summary else "$summary; ${ids.size - added.size} unavailable")
+                        }
                     }
-                },
-                modifier = Modifier.padding(innerPadding)
-            )
+                }
+                Screen.AppDetail -> {
+                    val id = detailId
+                    val app = installed.find { it.id == id }
+                    AppDetailPage(m, id, app, selection.selected(id, app?.installedAt), canConfigureVisual,
+                        back, { openChild(Screen.Privacy) }, change, routeActive) {
+                        val prior = if (preview != null) preview.selections.rows[id] else rules.selection.value.rows[id]
+                        if (prior != null && (preview?.remove(id) ?: rules.remove(id))) {
+                            if (preview == null) MonitoringManager.selectionChanged()
+                            removed(id, prior)
+                        }
+                        else feedback("Couldn’t remove ${appName(id)}")
+                    }
+                }
+                Screen.Profile -> ProfilePage(m, session, { openChild(Screen.Settings) },
+                    { todayInsights = false; openChild(Screen.Insights) }, { openChild(Screen.Privacy) },
+                    { openChild(Screen.Membership) }, {
+                        if (preview == null) account()
+                        else if (session.isGuest) openChild(Screen.PreviewSignIn)
+                        else preview.registered(false)
+                    }, preview)
+                Screen.Membership -> if (preview != null) preview.Membership(m, back, visualSetup = false) { go(Screen.Home) } else MembershipPage(m, session, back)
+                Screen.Onboarding -> preview?.Onboarding(m) { go(Screen.Home) }
+                Screen.PreviewSignIn, Screen.PreviewRegister -> if (preview != null) AccountForm(
+                    destination == Screen.PreviewRegister, back,
+                    { backwards = destination == Screen.PreviewRegister; screen = if (backwards) Screen.PreviewSignIn else Screen.PreviewRegister },
+                    back, { preview.registered(true); back() }, modifier = m)
+                Screen.Insights -> InsightsPage(m, todayInsights, qaVisual && routeActive, installed,
+                    back, { openChild(Screen.Privacy) }, detail)
+                Screen.Settings -> SettingsIndex(m, back, openChild)
+                Screen.Goals -> GoalsPage(m, back, preview) { if (it) { back(); feedback("Your goals have been updated") } else feedback("Couldn’t save goals. Try again.") }
+                Screen.Permissions -> PermissionPage(m, consent, access, overlay, back, { if (preview != null) preview.agree() else GuardPreferences.activityConsent(true) },
+                    { if (preview != null) preview.mockPermissions() else openAccessibilitySettings(context) },
+                    { if (preview != null) preview.mockPermissions() else openOverlaySettings(context) }, { go(Screen.Apps) }, preview != null)
+                Screen.Privacy -> PrivacyPage(m, visualRunning, back, stopVisual, { message -> feedback(message) }, preview) {
+                    if (preview != null) preview.revoke() else { stop(); GuardPreferences.activityConsent(false) }
+                }
+                Screen.Visual -> if (preview?.premium == true) preview.Membership(m, back, visualSetup = true, home = back)
+                    else VisualPage(m, back, { openChild(Screen.Membership) }, visualRunning, stopVisual)
+                Screen.Help -> Page("Help", m, back) {
+                    Panel { Title("Using JEDA"); Note("Select supported apps, review Android permissions and start protection from Home. Scroll Guard needs a connection to its scoring service. Use Stop all protection to end monitoring and remove any pause.") }
+                }
+                Screen.About -> Page("About", m, back) {
+                    Panel { Title("JEDA"); Note("Version ${BuildConfig.VERSION_NAME}"); Note("A voluntary tool for digital wellbeing, not a diagnosis or a device lock.") }
+                    if (BuildConfig.DEBUG && preview == null) SheetSurface(inset = 0) { PrefRow(Mark.Sliders, "Developer settings", "Internal testing", { openChild(Screen.DeveloperSettings) }) }
+                }
+                Screen.QaMembership -> if (BuildConfig.DEBUG) MembershipPage(m, session, back, preview = true)
+                Screen.QaMindful -> if (BuildConfig.DEBUG) QaPausePreview(m, false, back)
+                Screen.QaExtended -> if (BuildConfig.DEBUG) QaPausePreview(m, true, back)
+                Screen.DeveloperSettings -> if (BuildConfig.DEBUG && preview == null) DeveloperEntry(m, back, save, enter)
+            }
         }
     }
-}
-
-@Composable
-private fun StatusRow(label: String, value: String, positive: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = if (positive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-        )
+    }
+    if (pageActive && showVisualDetails) {
+        val action = visualGuardSheetAction(activePreviewMembership = preview?.premium == true)
+        VisualDetailsSheet({ showVisualDetails = false }, action) {
+            showVisualDetails = false
+            openChild(action.destination)
+        }
+    }
     }
 }
 

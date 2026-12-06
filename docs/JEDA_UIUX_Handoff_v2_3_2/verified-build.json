@@ -1,0 +1,63 @@
+{
+  "label": "JEDA v2.3.2 UI revision",
+  "display_version": "0.2.0 (unchanged)",
+  "apk_sha256": {
+    "app/build/outputs/apk/debug/app-debug.apk": "26eb2094f464a60e5c67cdcbf9f443e75d1ec35d92d574c0dbd03cad2e5d8778",
+    "app/build/outputs/apk/release/app-release-unsigned.apk": "3d720f490b11d7094f77e723376252efe683f98fcdd79f52afce23b98fede666"
+  },
+  "baseline_apk_sha256": "339ad1acb6e7e6e05ef4248031cb0c2a220fc87b906323ea04e911488e0a1667",
+  "android_jvm": {
+    "tests": 97,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "lint": {
+    "Warning": 32,
+    "Hint": 2
+  },
+  "release_isolation": {
+    "debug_markers_present": {
+      "Lcom/jeda/android/qa/QaTargetActivity;": true,
+      "Lcom/jeda/android/qa/LiveQaRun;": true,
+      "Lcom/jeda/android/qa/QaEvidence;": true,
+      "Lcom/jeda/android/qa/simulation/PreviewCustomer;": true,
+      "Run simulated checkout": true,
+      "Synthetic typed decision response": true,
+      "jeda-qa-evidence.txt": true
+    },
+    "release_markers_present": {
+      "Lcom/jeda/android/qa/QaTargetActivity;": false,
+      "Lcom/jeda/android/qa/LiveQaRun;": false,
+      "Lcom/jeda/android/qa/QaEvidence;": false,
+      "Lcom/jeda/android/qa/simulation/PreviewCustomer;": false,
+      "Run simulated checkout": false,
+      "Synthetic typed decision response": false,
+      "jeda-qa-evidence.txt": false
+    },
+    "cleartext": false,
+    "capture_service_or_permission": false
+  },
+  "changed_files": [
+    "app/src/debug/java/com/jeda/android/qa/DeveloperEntry.kt",
+    "app/src/debug/java/com/jeda/android/qa/simulation/SimulationWorkspace.kt",
+    "app/src/main/java/com/jeda/android/MainActivity.kt",
+    "app/src/main/java/com/jeda/android/ui/auth/LoginScreen.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/ActivityCharts.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/AppManagement.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/CustomerMotion.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/CustomerPages.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/DesignTokens.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/JedaComponents.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/PreviewPanels.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/ProfilePages.kt",
+    "app/src/main/java/com/jeda/android/ui/customer/SupportPages.kt",
+    "app/src/main/java/com/jeda/android/ui/theme/Type.kt",
+    "app/src/main/res/drawable/jeda_shield_foreground.xml",
+    "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+    "app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+    "app/src/main/res/values-v31/themes.xml",
+    "app/src/main/res/values/launcher_colors.xml",
+    "app/src/test/java/com/jeda/android/ui/customer/CustomerMotionTest.kt"
+  ]
+}

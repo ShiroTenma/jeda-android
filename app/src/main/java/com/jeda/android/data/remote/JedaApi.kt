@@ -6,6 +6,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.Multipart
 import retrofit2.http.POST
 import retrofit2.http.Part
@@ -31,7 +32,83 @@ interface JedaApi {
     suspend fun getCognitiveMessage(
         @Body prompt: CognitivePromptRequest
     ): CognitiveMessageResponse
+
+    @POST("api/auth/register")
+    suspend fun register(@Body req: RegisterRequest): AuthResponse
+
+    @POST("api/auth/login")
+    suspend fun login(@Body req: LoginRequest): AuthResponse
+
+    @GET("api/auth/me")
+    suspend fun getMe(@Header("Authorization") authHeader: String): UserDto
+
+    @POST("api/auth/logout")
+    suspend fun logout(@Header("Authorization") authHeader: String): Map<String, String>
+
+    @GET("api/subscription/status")
+    suspend fun getSubscriptionStatus(@Header("Authorization") authHeader: String): SubscriptionResponse
+
+    @POST("api/subscription/activate")
+    suspend fun activateSubscription(
+        @Header("Authorization") authHeader: String,
+        @Body req: SubscriptionActionRequest
+    ): SubscriptionResponse
+
+    @POST("api/subscription/change")
+    suspend fun changeSubscriptionPlan(
+        @Header("Authorization") authHeader: String,
+        @Body req: SubscriptionActionRequest
+    ): SubscriptionResponse
+
+    @POST("api/subscription/cancel")
+    suspend fun cancelSubscription(@Header("Authorization") authHeader: String): SubscriptionResponse
+
+    @POST("api/subscription/reactivate")
+    suspend fun reactivateSubscription(
+        @Header("Authorization") authHeader: String,
+        @Body req: SubscriptionActionRequest
+    ): SubscriptionResponse
 }
+
+data class RegisterRequest(
+    @SerializedName("email") val email: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("password") val password: String
+)
+
+data class LoginRequest(
+    @SerializedName("email") val email: String,
+    @SerializedName("password") val password: String
+)
+
+data class UserDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("email") val email: String,
+    @SerializedName("name") val name: String,
+    @SerializedName("tier") val tier: String,
+    @SerializedName("billing_cycle") val billingCycle: String = "none",
+    @SerializedName("subscription_status") val subscriptionStatus: String = "none",
+    @SerializedName("created_at") val createdAt: Double
+)
+
+data class AuthResponse(
+    @SerializedName("token") val token: String,
+    @SerializedName("user") val user: UserDto,
+    @SerializedName("message") val message: String
+)
+
+data class SubscriptionActionRequest(
+    @SerializedName("plan_cycle") val planCycle: String? = null
+)
+
+data class SubscriptionResponse(
+    @SerializedName("user_id") val userId: String,
+    @SerializedName("tier") val tier: String,
+    @SerializedName("billing_cycle") val billingCycle: String,
+    @SerializedName("status") val status: String,
+    @SerializedName("updated_at") val updatedAt: Double,
+    @SerializedName("message") val message: String
+)
 
 data class CognitivePromptRequest(
     @SerializedName("risk_level") val riskLevel: String,

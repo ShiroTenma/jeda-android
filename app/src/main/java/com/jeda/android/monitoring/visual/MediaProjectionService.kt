@@ -1,6 +1,7 @@
 package com.jeda.android.monitoring.visual
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,6 +16,9 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.jeda.android.R
 import kotlinx.coroutines.CoroutineScope
@@ -25,11 +29,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
 
 class MediaProjectionService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var runId: Long? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -47,6 +52,14 @@ class MediaProjectionService : Service() {
 
         when (action) {
             ACTION_START -> {
+                val id = intent.getLongExtra(EXTRA_RUN_ID, -1L)
+                if (!VisualSamplingManager.isCurrent(id)) {
+                    if (runId == null) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                if (runId == id) return START_NOT_STICKY
+                if (runId != null) stopSampling()
+                runId = id
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -55,22 +68,18 @@ class MediaProjectionService : Service() {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA)
                 }
 
-                if (resultCode != 0 && resultData != null) {
+                if (resultCode == Activity.RESULT_OK && resultData != null) {
                     try {
                         startForegroundWithNotification()
-                        initMediaProjection(resultCode, resultData)
-                        startSampling()
-                    } catch (e: Exception) {
-                        stopSelf()
+                        initMediaProjection(id, resultCode, resultData)
+                        if (VisualSamplingManager.projectionStarted(id)) startSampling(id) else finishSharing()
+                    } catch (_: RuntimeException) {
+                        Log.w("JEDA_VISUAL", "Screen sharing setup failed")
+                        finishSharing()
                     }
                 } else {
-                    stopSelf()
+                    finishSharing()
                 }
-            }
-            ACTION_STOP -> {
-                stopSampling()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
             }
         }
 
@@ -80,8 +89,9 @@ class MediaProjectionService : Service() {
     private fun startForegroundWithNotification() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("JEDA Visual Monitoring")
-            .setContentText("Visual sampling is active")
+            .setContentTitle("JEDA screen sharing")
+            .setContentText("Use Android screen sharing controls to stop.")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
 
@@ -98,16 +108,21 @@ class MediaProjectionService : Service() {
     }
 
     @SuppressLint("WrongConstant")
-    private fun initMediaProjection(resultCode: Int, resultData: Intent) {
+    private fun initMediaProjection(id: Long, resultCode: Int, resultData: Intent) {
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val projection = projectionManager.getMediaProjection(resultCode, resultData)
+        val projection = checkNotNull(projectionManager.getMediaProjection(resultCode, resultData))
         mediaProjection = projection
 
-        projection.registerCallback(object : MediaProjection.Callback() {
+        val callback = object : MediaProjection.Callback() {
             override fun onStop() {
-                stopSampling()
+                if (runId == id) finishSharing()
             }
-        }, null)
+            override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                VisualSamplingManager.onVisibilityChanged(id, isVisible)
+            }
+        }
+        projectionCallback = callback
+        projection.registerCallback(callback, Handler(Looper.getMainLooper()))
 
         val metrics = resources.displayMetrics
         val width = metrics.widthPixels
@@ -115,7 +130,7 @@ class MediaProjectionService : Service() {
         val density = metrics.densityDpi
 
         imageReader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 2)
-        virtualDisplay = projection.createVirtualDisplay(
+        virtualDisplay = checkNotNull(projection.createVirtualDisplay(
             "JedaVirtualDisplay",
             width,
             height,
@@ -124,49 +139,51 @@ class MediaProjectionService : Service() {
             imageReader?.surface,
             null,
             null
-        )
+        ))
     }
 
-    private fun startSampling() {
+    private fun startSampling(id: Long) {
         samplingJob?.cancel()
         samplingJob = serviceScope.launch {
-            VisualSamplingManager.isCapturing.set(true)
             while (isActive) {
-                val interval = VisualSamplingManager.currentIntervalMillis
-                delay(interval)
-
-                if (!VisualSamplingManager.shouldSample()) {
+                delay(VisualSamplingManager.currentIntervalMillis)
+                val stamp = VisualSamplingManager.observation()
+                val image = imageReader?.acquireLatestImage() ?: continue
+                // Keep draining the queue while suspended. Never process a buffered frame from another session.
+                if (stamp == null || image.timestamp <= 0L || image.timestamp / 1_000_000L < stamp.since + 350L) {
+                    image.close()
                     continue
                 }
-
-                val image = imageReader?.acquireLatestImage() ?: continue
-                val frameBytes = FrameProcessor.processImage(
-                    image = image,
-                    targetWidth = 224,
-                    targetHeight = 224,
-                    quality = 80
-                )
-
-                if (frameBytes != null) {
-                    VisualSamplingManager.onFrameCaptured(frameBytes)
-                }
+                val frame = FrameProcessor.processImage(image, targetWidth = 224, targetHeight = 224, quality = 80)
+                if (frame != null) VisualSamplingManager.onFrameCaptured(id, stamp, frame)
             }
         }
     }
 
     private fun stopSampling() {
-        VisualSamplingManager.isCapturing.set(false)
+        val stoppedId = runId
+        runId = null
+        if (stoppedId != null && VisualSamplingManager.projectionStopped(stoppedId) &&
+            com.jeda.android.monitoring.MonitoringManager.scopedRun != null) {
+            com.jeda.android.monitoring.MonitoringManager.stopMonitoring(this)
+        }
         samplingJob?.cancel()
         samplingJob = null
 
         virtualDisplay?.release()
         virtualDisplay = null
-
         imageReader?.close()
         imageReader = null
+        val projection = mediaProjection.also { mediaProjection = null }
+        projectionCallback?.let { projection?.unregisterCallback(it) }
+        projectionCallback = null
+        projection?.stop()
+    }
 
-        mediaProjection?.stop()
-        mediaProjection = null
+    private fun finishSharing() {
+        stopSampling()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -191,7 +208,7 @@ class MediaProjectionService : Service() {
 
     companion object {
         const val ACTION_START = "com.jeda.android.action.START_MEDIA_PROJECTION"
-        const val ACTION_STOP = "com.jeda.android.action.STOP_MEDIA_PROJECTION"
+        const val EXTRA_RUN_ID = "extra_run_id"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
 

@@ -71,6 +71,9 @@ object BackendRepository {
         hourOfDay: Int,
         config: BackendConfig
     ): Result<RrsAnalysisResponse> = withContext(Dispatchers.IO) {
+        if (!com.jeda.android.BuildConfig.DEBUG || !config.useHttps || config.token.isBlank() || !com.jeda.android.auth.AuthSessionManager.sessionFlow.value.isPro) {
+            return@withContext Result.failure(IllegalStateException("Visual analysis unavailable"))
+        }
         if (!config.isUsable) {
             return@withContext Result.failure(
                 IllegalStateException("Backend address is incomplete")
@@ -88,13 +91,89 @@ object BackendRepository {
         }
     }
 
+    suspend fun register(
+        email: String,
+        name: String,
+        password: String,
+        config: BackendConfig
+    ): Result<AuthResponse> = withContext(Dispatchers.IO) {
+        if (!config.isUsable) {
+            return@withContext Result.failure(IllegalStateException("Backend address is incomplete"))
+        }
+        runCatching {
+            BackendClient.api(config).register(RegisterRequest(email = email, name = name, password = password))
+        }
+    }
+
+    suspend fun login(
+        email: String,
+        password: String,
+        config: BackendConfig
+    ): Result<AuthResponse> = withContext(Dispatchers.IO) {
+        if (!config.isUsable) {
+            return@withContext Result.failure(IllegalStateException("Backend address is incomplete"))
+        }
+        runCatching {
+            BackendClient.api(config).login(LoginRequest(email = email, password = password))
+        }
+    }
+
+    suspend fun revokeSession(token: String, config: BackendConfig): Result<Map<String, String>> = withContext(Dispatchers.IO) {
+        runCatching { BackendClient.api(config).logout("Bearer $token") }
+    }
+
+    suspend fun currentUser(token: String, config: BackendConfig): Result<UserDto> = withContext(Dispatchers.IO) {
+        runCatching { BackendClient.api(config).getMe("Bearer $token") }
+    }
+
+    private suspend fun runSubscriptionCall(
+        config: BackendConfig,
+        block: suspend (JedaApi) -> SubscriptionResponse
+    ): Result<SubscriptionResponse> = withContext(Dispatchers.IO) {
+        if (!config.isUsable) {
+            return@withContext Result.failure(IllegalStateException("Backend address is incomplete"))
+        }
+        runCatching { block(BackendClient.api(config)) }
+    }
+
+    suspend fun activateSubscription(
+        token: String,
+        planCycle: String,
+        config: BackendConfig
+    ): Result<SubscriptionResponse> = runSubscriptionCall(config) { api ->
+        api.activateSubscription("Bearer $token", SubscriptionActionRequest(planCycle))
+    }
+
+    suspend fun changeSubscriptionPlan(
+        token: String,
+        planCycle: String,
+        config: BackendConfig
+    ): Result<SubscriptionResponse> = runSubscriptionCall(config) { api ->
+        api.changeSubscriptionPlan("Bearer $token", SubscriptionActionRequest(planCycle))
+    }
+
+    suspend fun cancelSubscription(
+        token: String,
+        config: BackendConfig
+    ): Result<SubscriptionResponse> = runSubscriptionCall(config) { api ->
+        api.cancelSubscription("Bearer $token")
+    }
+
+    suspend fun reactivateSubscription(
+        token: String,
+        planCycle: String?,
+        config: BackendConfig
+    ): Result<SubscriptionResponse> = runSubscriptionCall(config) { api ->
+        api.reactivateSubscription("Bearer $token", SubscriptionActionRequest(planCycle))
+    }
+
     suspend fun getCognitiveMessage(
         riskLevel: String,
         config: BackendConfig
     ): String = withContext(Dispatchers.IO) {
         val fallback = when (riskLevel) {
-            "HIGH" -> "Take a breath and step back. Is this helping you right now?"
-            "ELEVATED" -> "Notice what you are looking for before you keep scrolling."
+            "HIGH" -> com.jeda.android.ui.intervention.MindfulCopy.getVisualRelapseMessage()
+            "ELEVATED" -> com.jeda.android.ui.intervention.MindfulCopy.getBehavioralMessage()
             else -> "Stay mindful of your time."
         }
         if (!config.isUsable) return@withContext fallback

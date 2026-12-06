@@ -7,6 +7,12 @@ import org.junit.Test
 
 class BackendConfigTest {
     @Test
+    fun `secure endpoint is available without allowing a host field to change the URL authority`() {
+        assertEquals("https://example.test:443/", BackendConfig(host = "example.test", port = 443, useHttps = true).baseUrl)
+        assertFalse(BackendConfig(host = "example.test/path").isUsable)
+        assertFalse(BackendConfig(host = "user@example.test").isUsable)
+    }
+    @Test
     fun `defaults match the SRS D1 baseline`() {
         val config = BackendConfig()
         assertEquals("jeda-backend", config.host)

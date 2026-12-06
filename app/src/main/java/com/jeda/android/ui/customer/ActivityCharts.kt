@@ -83,41 +83,59 @@ internal enum class Plot(val height: Int, val interactive: Boolean) { Home(74, f
     val data = remember(entries, period, now, app, reveal, enabled, visualAvailable) {
         activityData(if (enabled) entries else emptyList(), period, now, ZoneId.systemDefault(), reveal && visualAvailable, app)
     }
-    val showVisual = reveal && visualAvailable
-    key(showVisual) { ActivityCard(enabled, data, period, setup, plot, preview?.partial == true, showVisual) }
+    val showVisual = enabled && reveal && visualAvailable
+    var wasVisible by remember { mutableStateOf(false) }
+    val concealed = wasVisible && !showVisual
+    SideEffect { wasVisible = showVisual }
+    val day = now.atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+    key(showVisual) { ActivityCard(enabled, data, period, setup, plot, day, preview?.partial == true, showVisual, app, concealed = concealed) }
     if (visualAvailable && enabled) Link(if (reveal) "Hide visual activity" else "Show visual activity", { reveal = !reveal }, premium = true)
 }
 
-@Composable internal fun ActivityCard(enabled: Boolean, data: ActivityData, period: ActivityPeriod, setup: () -> Unit, plot: Plot, partial: Boolean = false, visualIncluded: Boolean = false) {
+@Composable internal fun ActivityCard(enabled: Boolean, data: ActivityData, period: ActivityPeriod, setup: () -> Unit, plot: Plot,
+    day: Long, partial: Boolean = false, visualIncluded: Boolean = false, app: String? = null,
+    periodChanged: Boolean = false, concealed: Boolean = false) {
     if (!enabled) HistoryOffCard(setup) else SheetSurface {
+        val visits = LocalChartVisits.current
+        val active = LocalPageActive.current
+        val visit = ChartVisit(plot, period, app, day)
+        val signature = remember(data) { data.hashCode() }
+        // Private values are not added to the visit cache. Concealment snaps to filtered geometry.
+        val animate = remember(visits, visit, signature, visualIncluded) {
+            !concealed && active && data.total > 0 && (visualIncluded || visits?.shouldAnimate(visit, signature, periodChanged) != false)
+        }
+        val fill = remember(visit, signature, visualIncluded) { Animatable(if (animate) 0f else 1f) }
+        LaunchedEffect(fill, active) {
+            if (active) {
+                if (!visualIncluded) visits?.shown(visit, signature)
+                if (animate) fill.animateTo(1f, tween(JedaMotion.Chart, easing = JedaMotion.Emphasized))
+            }
+        }
         val summary: @Composable () -> Unit = {
             Note(period.title)
-            if (data.visual > 0 && data.scroll > 0 && plot == Plot.Insights) InterventionDonut(data)
+            if (data.visual > 0 && data.scroll > 0 && plot == Plot.Insights) InterventionDonut(data, fill)
             else Text(data.total.toString(), style = MaterialTheme.typography.headlineMedium)
             Note(if (visualIncluded) "Recorded pauses" else "Mindful pauses")
         }
         if (plot == Plot.Home && LocalDensity.current.fontScale <= 1.2f && LocalConfiguration.current.screenWidthDp >= 380) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(.85f)) { summary() }
-                Column(Modifier.weight(1.2f)) { ActivityBarChart(data.buckets, period, plot, visualIncluded) }
+                Column(Modifier.weight(1.2f)) { ActivityBarChart(data.buckets, period, plot, visualIncluded, fill) }
             }
-        } else { summary(); ActivityBarChart(data.buckets, period, plot, visualIncluded) }
+        } else { summary(); ActivityBarChart(data.buckets, period, plot, visualIncluded, fill) }
         if (data.total == 0) Note("No pauses recorded in this period.")
         Note(if (partial) "Demo history is incomplete." else "History may be incomplete.")
     }
 }
 
-@Composable private fun InterventionDonut(data: ActivityData) {
+@Composable private fun InterventionDonut(data: ActivityData, fill: Animatable<Float, AnimationVector1D>) {
     val c = MaterialTheme.colorScheme
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(data.visual, data.total) {
-        progress.animateTo(data.visual.toFloat() / data.total, tween(JedaMotion.Chart))
-    }
+    val share = data.visual.toFloat() / data.total
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(78.dp).padding(5.dp)) {
                 val stroke = Stroke(7.dp.toPx())
-                val visual = 360f * progress.value
+                val visual = 360f * share * fill.value
                 drawArc(c.primary, -90f + visual, 360f - visual, false, style = stroke)
                 drawArc(c.secondary, -90f, visual, false, style = stroke)
             }
@@ -130,41 +148,45 @@ internal enum class Plot(val height: Int, val interactive: Boolean) { Home(74, f
     }
 }
 
-@Composable private fun ActivityBarChart(buckets: List<ActivityBucket>, period: ActivityPeriod, plot: Plot, visualIncluded: Boolean) {
+@Composable private fun ActivityBarChart(buckets: List<ActivityBucket>, period: ActivityPeriod, plot: Plot, visualIncluded: Boolean, fill: Animatable<Float, AnimationVector1D>) {
     val c = MaterialTheme.colorScheme
     var selectedIndex by rememberSaveable(period) { mutableIntStateOf(-1) }
     val font = LocalDensity.current.fontScale
-    val chartHeight = if (plot == Plot.Profile && buckets.all { it.count == 0 }) 54.dp else maxOf(plot.height.dp, (48 * font).dp)
+    val allZero = buckets.all { it.count == 0 }
+    val chartHeight = maxOf(plotHeight(plot, allZero).dp, (44 * font).dp)
     val pauseLabel = if (visualIncluded) "recorded pauses" else "Mindful pauses"
     val width = LocalConfiguration.current.screenWidthDp
     val sparseAxis = font > 1.25f || (period == ActivityPeriod.Week && width < 360)
-    val allZero = buckets.all { it.count == 0 }
+    val axisStyle = if (plot == Plot.Home && font <= 1.2f) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall
     val max = (buckets.maxOfOrNull { it.count } ?: 0).coerceAtLeast(2).let { it + it % 2 }
     Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Column(Modifier.height(chartHeight).clearAndSetSemantics { contentDescription = if (allZero) "Zero $pauseLabel" else "Scale: 0 to $max $pauseLabel" },
             verticalArrangement = Arrangement.SpaceBetween) {
-            if (allZero) { Spacer(Modifier.weight(1f)); Text("0", style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant) }
-            else for (n in if (sparseAxis) listOf(max, 0) else listOf(max, max / 2, 0)) Text(n.toString(), style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
+            if (allZero) { Spacer(Modifier.weight(1f)); Text("0", style = axisStyle, color = c.onSurfaceVariant) }
+            else for (n in if (sparseAxis) listOf(max, 0) else listOf(max, max / 2, 0)) Text(n.toString(), style = axisStyle, color = c.onSurfaceVariant)
         }
         Box(Modifier.weight(1f)) {
             Canvas(Modifier.fillMaxWidth().height(chartHeight)) {
-                for (y in if (allZero) listOf(size.height - 1f) else listOf(1f, size.height / 2, size.height - 1))
-                    drawLine(c.outlineVariant, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                val stroke = 1.dp.toPx()
+                drawLine(c.outlineVariant, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), stroke)
+                if (!allZero) {
+                    drawLine(c.outlineVariant, Offset(0f, 1f), Offset(size.width, 1f), stroke)
+                    if (!sparseAxis) drawLine(c.outlineVariant, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), stroke)
+                }
             }
             Row(Modifier.fillMaxWidth()) {
                 buckets.forEachIndexed { i, bucket ->
-                    val bar = remember(i) { Animatable(0f) }
-                    LaunchedEffect(bucket.count, max) { bar.animateTo(bucket.count.toFloat() / max, tween(JedaMotion.Chart, easing = JedaMotion.Emphasized)) }
+                    val ratio = bucket.count.toFloat() / max
                     val selectBar = plot.interactive && !allZero && width >= 420 && font <= 1.25f
                     Column(Modifier.weight(1f).then(if (selectBar) Modifier.selectable(selectedIndex == i, onClick = { selectedIndex = i }, role = Role.Button) else Modifier)
                         .semantics { contentDescription = "${bucket.description}: ${bucket.count} $pauseLabel" },
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Canvas(Modifier.width(20.dp).height(chartHeight)) {
-                            val h = size.height * bar.value
+                            val h = size.height * ratio * fill.value
                             if (h > 0) drawRoundRect(if (selectedIndex == i) c.primary else c.primary.copy(alpha = .8f),
                                 Offset(0f, size.height - h), Size(size.width, h), CornerRadius(4.dp.toPx()))
                         }
-                        if (!sparseAxis || i == 0 || i == buckets.lastIndex || i == buckets.size / 2) Text(bucket.label, Modifier.clearAndSetSemantics { }.padding(top = 5.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1, color = c.onSurfaceVariant)
+                        if (!sparseAxis || i == 0 || i == buckets.lastIndex || i == buckets.size / 2) Text(bucket.label, Modifier.clearAndSetSemantics { }.padding(top = 5.dp), style = axisStyle, maxLines = 1, color = c.onSurfaceVariant)
                     }
                 }
             }
@@ -187,6 +209,9 @@ internal enum class Plot(val height: Int, val interactive: Boolean) { Home(74, f
 @Composable internal fun InsightsPage(modifier: Modifier, today: Boolean, visualAvailable: Boolean, installed: List<InstalledApp>,
     back: () -> Unit, privacy: () -> Unit, detail: (String) -> Unit) {
     var period by rememberSaveable { mutableStateOf(if (today) ActivityPeriod.Today else ActivityPeriod.Week) }
+    var lastPeriod by remember { mutableStateOf(period) }
+    val periodChanged = period != lastPeriod
+    SideEffect { lastPeriod = period }
     val preview = LocalPreviewActivity.current
     val enabled = preview?.enabled ?: GuardHistory.optIn.collectAsStateWithLifecycle().value
     var reveal by privateReveal(visualAvailable && enabled)
@@ -207,10 +232,15 @@ internal enum class Plot(val height: Int, val interactive: Boolean) { Home(74, f
                 }
             }
         }
-        val showVisual = reveal && visualAvailable
+        val showVisual = enabled && reveal && visualAvailable
+        var wasVisible by remember { mutableStateOf(false) }
+        val concealed = wasVisible && !showVisual
+        SideEffect { wasVisible = showVisual }
+        val day = now.atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
         // Never tween from a private total, scale, bar or selection into a hidden one.
         key(showVisual) {
-            ActivityCard(enabled, data, period, privacy, Plot.Insights, preview?.partial == true, showVisual)
+            ActivityCard(enabled, data, period, privacy, Plot.Insights, day, preview?.partial == true, showVisual,
+                periodChanged = periodChanged, concealed = concealed)
             if (enabled && data.apps.isNotEmpty()) ContentSection {
                 Title("Activity by app")
                 val sorted = remember(data.apps) { data.apps.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { appName(it.key) }) }

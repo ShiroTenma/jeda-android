@@ -14,8 +14,8 @@ class CustomerMotionTest {
     }
 
     @Test fun previewModeReturnsThroughReverseMotion() {
-        assertEquals(PageMotion(JedaMotion.Mode, 24), rootMotion(RootPage.Customer, RootPage.Preview))
-        assertEquals(PageMotion(JedaMotion.Mode, 24, true), rootMotion(RootPage.Preview, RootPage.Customer))
+        assertEquals(PageMotion(JedaMotion.Mode, 76), rootMotion(RootPage.Customer, RootPage.Preview))
+        assertEquals(PageMotion(JedaMotion.Mode, 76, true), rootMotion(RootPage.Preview, RootPage.Customer))
     }
 
     @Test fun everyTabPairUsesIndicatorTimingAndIndexDirection() {

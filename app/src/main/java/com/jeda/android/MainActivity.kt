@@ -69,11 +69,12 @@ class MainActivity : ComponentActivity() {
                     else -> RootPage.Customer
                 }, preview)
                 val navigation = updateTransition(scene, label = "JEDA mode and account")
-                JedaPageMotion(navigation, motion = { from, to -> rootMotion(from.page, to.page) }) { shown ->
+                JedaPageMotion(navigation, motion = { from, to -> rootMotion(from.page, to.page) },
+                    keepOutgoing = { from, to -> keepRootContent(from.page, to.page) }) { shown ->
                     val demo = shown.preview
                     when (shown.page) {
                         RootPage.Preview -> if (demo != null) CustomerScreen(account = {}, notify = {}, save = {}, preview = demo, exit = {
-                            demo.stop(); preview = null; previewActive = false
+                            if (preview === demo) { demo.stop(); preview = null; previewActive = false }
                         })
                         RootPage.SignIn -> AccountForm(false, { auth = false }, { register = true }, { auth = false })
                         RootPage.Register -> AccountForm(true, { register = false }, { register = false }, { auth = false; register = false })
@@ -89,7 +90,7 @@ class MainActivity : ComponentActivity() {
                                 notify = ::requestNotificationPermissionIfNeeded,
                                 save = { lifecycleScope.launch { saveServer(it) } },
                                 enter = { demo ->
-                                    if (!MonitoringManager.controller.enabled && !VisualSamplingManager.isServiceRunning.value) {
+                                    if (preview == null && !MonitoringManager.controller.enabled && !VisualSamplingManager.isServiceRunning.value && !VisualSamplingManager.starting.value) {
                                         refresh?.cancel(); previewActive = true; preview = demo
                                     }
                                 }
@@ -169,9 +170,11 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
             if (answer == SnackbarResult.ActionPerformed) undo?.invoke()
         }
     }
-    val go: (Screen) -> Unit = { if (activeScreen != it) { backwards = false; screen = it; trail = arrayListOf() } }
+    fun clearFeedback() { feedbackJob?.cancel(); feedbackJob = null }
+    val go: (Screen) -> Unit = { if (screen != it) { clearFeedback(); backwards = false; screen = it; trail = arrayListOf() } }
     val openChild: (Screen) -> Unit = {
-        if (it != activeScreen) {
+        if (it != screen) {
+            clearFeedback()
             backwards = false
             if (it == Screen.AddApps || it == Screen.Goals || it == Screen.Insights) editorKey++
             trail = ArrayList(trail + activeScreen.name); screen = it
@@ -179,6 +182,7 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
     }
     val detail: (String) -> Unit = { detailId = it; openChild(Screen.AppDetail) }
     val back: () -> Unit = {
+        clearFeedback()
         backwards = true
         screen = trail.lastOrNull()?.let(Screen::valueOf) ?: activeScreen.parent ?: Screen.Home
         trail = ArrayList(trail.dropLast(1))
@@ -212,7 +216,10 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
         }
     }
     val ready = consent && access && overlay
-    val scrollCount = installed.count { Guard.SCROLL in selection.selected(it.id, it.installedAt) }
+    val scrollCount = remember(installed, selection) { installed.count { Guard.SCROLL in selection.selected(it.id, it.installedAt) } }
+    val visualCount = remember(installed, selection, canConfigureVisual) {
+        installed.count { canConfigureVisual && Guard.VISUAL in it.eligible(true) && Guard.VISUAL in selection.selected(it.id, it.installedAt) }
+    }
     val stop: () -> Unit = { if (preview != null) preview.stop() else MonitoringManager.stopMonitoring(context) }
     val stopVisual: () -> Unit = { if (preview == null) VisualSamplingManager.stopService(context) }
     val start: () -> Unit = {
@@ -252,7 +259,9 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
     }
 
     val navigation = updateTransition(activeScreen, label = "customer navigation")
-    CompositionLocalProvider(LocalPreviewActivity provides preview?.activity) {
+    val tabCursor = rememberTabCursor(activeScreen)
+    val visits = remember(preview, session.token, session.isGuest, session.isLoggedIn, consent) { ChartVisits() }
+    CompositionLocalProvider(LocalPreviewActivity provides preview?.activity, LocalChartVisits provides visits) {
     Scaffold(topBar = {
         if (preview != null) Surface(color = MaterialTheme.colorScheme.surface) {
             Row(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp),
@@ -262,10 +271,11 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
             }
         }
     }, snackbarHost = { JedaSnackbarHost(snackbar) }, bottomBar = {
-        if (activeScreen in Screen.tabs) JedaTabs(activeScreen, navigation, go)
+        if (activeScreen in Screen.tabs) JedaTabs(activeScreen, tabCursor, go)
     }) { inset ->
         JedaPageMotion(navigation, Modifier.padding(inset).consumeWindowInsets(inset),
-            motion = { from, to -> customerMotion(from, to, backwards) }) { destination ->
+            motion = { from, to -> customerMotion(from, to, backwards) },
+            identity = { if (it in Screen.tabs) Screen.Home else it }) { destination ->
         val m = Modifier.fillMaxSize()
         val routeActive = LocalPageActive.current
         val key = when (destination) {
@@ -273,12 +283,13 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
             Screen.AppDetail -> "${destination.name}:$detailId"
             else -> destination.name
         }
+        val body: @Composable () -> Unit = {
         holder.SaveableStateProvider(key) {
             when (destination) {
                 Screen.Home -> HomePage(m, started, ready, scrollOn, scrollCount, scrollStatus, visualRunning, visualStarting, visualStatus,
                     start, stop, { openChild(Screen.Permissions) }, { go(Screen.Apps) }, { if (preview != null) preview.toggleScroll() else if (!MonitoringManager.setScrollEnabled(!scrollOn)) feedback("Couldn’t save Scroll Guard preference") },
                     { showVisualDetails = true }, { todayInsights = true; openChild(Screen.Insights) }, { openChild(Screen.Privacy) },
-                    qaVisual, routeActive, preview)
+                    qaVisual, routeActive, preview, visualCount)
                 Screen.Apps -> AppsPage(m, installed, selection, canConfigureVisual, change,
                     { openChild(Screen.AddApps) }, detail, { showVisualDetails = true })
                 Screen.AddApps -> AddAppsPage(m, installed, selection, canConfigureVisual, back) { ids ->
@@ -311,7 +322,7 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
                     { openChild(Screen.Membership) }, {
                         if (preview == null) account()
                         else if (session.isGuest) openChild(Screen.PreviewSignIn)
-                        else preview.registered(false)
+                        else { clearFeedback(); preview.registered(false) }
                     }, preview)
                 Screen.Membership -> if (preview != null) preview.Membership(m, back, visualSetup = false) { go(Screen.Home) } else MembershipPage(m, session, back)
                 Screen.Onboarding -> preview?.Onboarding(m) { go(Screen.Home) }
@@ -332,7 +343,10 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
                 Screen.Visual -> if (preview?.premium == true) preview.Membership(m, back, visualSetup = true, home = back)
                     else VisualPage(m, back, { openChild(Screen.Membership) }, visualRunning, stopVisual)
                 Screen.Help -> Page("Help", m, back) {
-                    Panel { Title("Using JEDA"); Note("Select supported apps, review Android permissions and start protection from Home. Scroll Guard needs a connection to its scoring service. Use Stop all protection to end monitoring and remove any pause.") }
+                    Panel { Title("Get started"); Note("Add supported apps in Apps, then start protection from Home.") }
+                    Panel { Title("Protection"); Note("Scroll Guard checks activity in supported apps you select. Stop all protection ends monitoring and removes any pause.") }
+                    Panel { Title("Device permissions"); Note("Review Android Accessibility and display-over-other-apps access in Device permissions."); Link("Review permissions", { openChild(Screen.Permissions) }) }
+                    Panel { Title("If protection is unavailable"); Note("Check your connection and permissions. Scroll Guard needs its scoring service; a saved preference does not mean it is running.") }
                 }
                 Screen.About -> Page("About", m, back) {
                     Panel { Title("JEDA"); Note("Version ${BuildConfig.VERSION_NAME}"); Note("A voluntary tool for digital wellbeing, not a diagnosis or a device lock.") }
@@ -344,6 +358,8 @@ private fun CustomerScreen(account: () -> Unit, notify: () -> Unit, save: (Backe
                 Screen.DeveloperSettings -> if (BuildConfig.DEBUG && preview == null) DeveloperEntry(m, back, save, enter)
             }
         }
+        }
+        if (destination in Screen.tabs) TabTravel(destination, tabCursor, routeActive, body) else body()
     }
     }
     if (pageActive && showVisualDetails) {

@@ -11,9 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.animation.animateColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
@@ -23,7 +21,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.Canvas
 import com.jeda.android.ui.navigation.Screen
 
 private fun <T> tabMotion(): TweenSpec<T> = tween(JedaMotion.Tab, easing = JedaMotion.Emphasized)
@@ -31,9 +32,32 @@ private fun <T> tabMotion(): TweenSpec<T> = tween(JedaMotion.Tab, easing = JedaM
 internal enum class RootPage { Customer, SignIn, Register, Preview }
 internal data class PageMotion(val duration: Int, val travel: Int, val back: Boolean = false)
 
+internal fun keepRootContent(from: RootPage, to: RootPage) =
+    (from == RootPage.Preview) == (to == RootPage.Preview)
+
 internal fun rootMotion(from: RootPage, to: RootPage) =
-    if (from == RootPage.Preview || to == RootPage.Preview) PageMotion(JedaMotion.Mode, 24, to != RootPage.Preview)
+    if (!keepRootContent(from, to)) PageMotion(JedaMotion.Mode, 76, to != RootPage.Preview)
     else PageMotion(JedaMotion.Auth, 44, to.ordinal < from.ordinal)
+
+internal fun tabDisplacement(screen: Screen, cursor: Float): Float =
+    (Screen.tabs.indexOf(screen) - cursor).coerceIn(-2f, 2f) * 28f
+
+@Composable internal fun rememberTabCursor(screen: Screen): State<Float> {
+    var index by remember { mutableIntStateOf(Screen.tabs.indexOf(screen).coerceAtLeast(0)) }
+    val tab = Screen.tabs.indexOf(screen)
+    SideEffect { if (tab >= 0) index = tab }
+    return animateFloatAsState(if (tab >= 0) tab.toFloat() else index.toFloat(), tabMotion(), label = "tab cursor")
+}
+
+@Composable internal fun TabTravel(screen: Screen, cursor: State<Float>, active: Boolean, content: @Composable () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Box(Modifier.fillMaxSize().background(c.background)) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            translationX = if (active) tabDisplacement(screen, cursor.value).dp.toPx() * if (rtl) -1 else 1 else 0f
+        }.background(c.background)) { content() }
+    }
+}
 
 internal fun customerMotion(from: Screen, to: Screen, back: Boolean): PageMotion {
     val a = Screen.tabs.indexOf(from)
@@ -49,17 +73,19 @@ private val authScreens = setOf(Screen.PreviewSignIn, Screen.PreviewRegister)
 internal val LocalPageActive = compositionLocalOf { true }
 
 @Composable internal fun <T> JedaPageMotion(navigation: Transition<T>, modifier: Modifier = Modifier,
-    motion: (T, T) -> PageMotion, content: @Composable (T) -> Unit) {
+    motion: (T, T) -> PageMotion, identity: (T) -> Any? = { it },
+    keepOutgoing: (T, T) -> Boolean = { _, _ -> true }, content: @Composable (T) -> Unit) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
     val ancestorActive = LocalPageActive.current
     val background = MaterialTheme.colorScheme.background
-    navigation.AnimatedContent(modifier.fillMaxSize().clipToBounds(), transitionSpec = {
+    navigation.AnimatedContent(modifier.fillMaxSize().clipToBounds(), contentKey = identity, transitionSpec = {
         val move = motion(initialState, targetState)
         val sign = if (rtl == move.back) 1 else -1
         val dx = with(density) { move.travel.dp.roundToPx() } * sign
         // The retained opaque page fills the strip uncovered by the new page.
-        (slideInHorizontally(tween(move.duration, easing = JedaMotion.Emphasized)) { dx } togetherWith
+        val easing = if (move.duration == JedaMotion.Mode) FastOutSlowInEasing else JedaMotion.Emphasized
+        (slideInHorizontally(tween(move.duration, easing = easing)) { dx } togetherWith
             ExitTransition.KeepUntilTransitionsFinished).apply { targetContentZIndex = 1f }.using(null)
     }) { destination ->
         val active = ancestorActive && destination == navigation.targetState
@@ -70,34 +96,43 @@ internal val LocalPageActive = compositionLocalOf { true }
                     awaitPointerEventScope {
                         while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                     }
-                })) { content(destination) }
+                })) {
+                if (active || keepOutgoing(destination, navigation.targetState)) content(destination)
+                else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface))
+            }
         }
     }
 }
 
-@Composable internal fun JedaTabs(screen: Screen, navigation: Transition<Screen>, go: (Screen) -> Unit) {
+@Composable internal fun JedaTabs(screen: Screen, cursor: State<Float>, go: (Screen) -> Unit) {
     val c = MaterialTheme.colorScheme
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val indicator by navigation.animateFloat(transitionSpec = { tabMotion() }, label = "selected tab") {
-        Screen.tabs.indexOf(it).coerceAtLeast(0).toFloat()
-    }
     Surface(color = c.surface) {
         BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup()) {
             val step = maxWidth / Screen.tabs.size
             val pill = minOf(56.dp, step)
             Box(Modifier.absoluteOffset {
-                val i = if (rtl) Screen.tabs.lastIndex - indicator else indicator
+                val i = if (rtl) Screen.tabs.lastIndex - cursor.value else cursor.value
                 androidx.compose.ui.unit.IntOffset((step * i + (step - pill) / 2).roundToPx(), 8.dp.roundToPx())
             }.size(pill, 30.dp).background(c.primaryContainer, RoundedCornerShape(50)))
             Row(Modifier.fillMaxWidth()) {
                 Screen.tabs.forEach { tab ->
-                    val tint by navigation.animateColor(transitionSpec = { tabMotion() }, label = "tab tint ${tab.name}") {
-                        if (it == tab) c.primary else c.onSurfaceVariant
-                    }
-                    Column(Modifier.weight(1f).clip(CircleShape).selectable(screen == tab, role = Role.Tab) { go(tab) }
-                        .heightIn(min = 58.dp).padding(top = 12.dp, bottom = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Glyph(when (tab) { Screen.Home -> Mark.Home; Screen.Apps -> Mark.Apps; else -> Mark.Person }, tint)
+                    val selected = screen == tab
+                    val tint = if (selected) c.primary else c.onSurfaceVariant
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val emphasis = animateFloatAsState(if (pressed) .18f else 0f, tween(110), label = "tab press")
+                    Column(Modifier.weight(1f).selectable(selected, interactionSource = interaction, indication = null, role = Role.Tab) { go(tab) }
+                        .heightIn(min = 58.dp).padding(top = 8.dp, bottom = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Box(Modifier.size(pill, 30.dp), contentAlignment = Alignment.Center) {
+                            Canvas(Modifier.matchParentSize()) {
+                                val opacity = emphasis.value
+                                if (opacity > 0f) drawRoundRect(tint, alpha = opacity,
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+                            }
+                            Glyph(when (tab) { Screen.Home -> Mark.Home; Screen.Apps -> Mark.Apps; else -> Mark.Person }, tint)
+                        }
                         Text(tab.title, color = tint, style = MaterialTheme.typography.labelSmall)
                     }
                 }

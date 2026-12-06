@@ -1,0 +1,124 @@
+{
+  "apk_sha256": "75a998f65cd03fadc69943de1b5ba415fdb875d0e73ff5b0561311fa712fbb87",
+  "widths": [
+    {
+      "width_dp": 320.0,
+      "font_scale": "2.0",
+      "cta_dp": 81.8
+    },
+    {
+      "width_dp": 360.0,
+      "font_scale": "1.0",
+      "cta_dp": 52.0
+    },
+    {
+      "width_dp": 390.5,
+      "font_scale": "1.3",
+      "cta_dp": 52.1
+    },
+    {
+      "width_dp": 411.4,
+      "font_scale": "1.0",
+      "cta_dp": 52.0
+    }
+  ],
+  "motion_clips": {
+    "mode-guest": {
+      "duration": "3.828967",
+      "nb_frames": "41"
+    },
+    "mode-active-nested": {
+      "duration": "5.229811",
+      "nb_frames": "61"
+    },
+    "mode-expired-home": {
+      "duration": "2.654456",
+      "nb_frames": "20"
+    },
+    "chart-revisit": {
+      "duration": "5.027711",
+      "nb_frames": "56"
+    },
+    "mode-zero": {
+      "duration": "3.291111",
+      "nb_frames": "9"
+    },
+    "auth-zero": {
+      "duration": "5.190333",
+      "nb_frames": "11"
+    },
+    "tabs-all-pairs": {
+      "duration": "5.531511",
+      "nb_frames": "52"
+    },
+    "tabs-rapid": {
+      "duration": "2.787267",
+      "nb_frames": "28"
+    }
+  },
+  "scales": {
+    "during": {
+      "window_animation_scale": "0",
+      "transition_animation_scale": "0",
+      "animator_duration_scale": "0"
+    },
+    "sampled": "preview in/out, tab final state, auth forward/back",
+    "restored": {
+      "window_animation_scale": "1",
+      "transition_animation_scale": "1",
+      "animator_duration_scale": "1"
+    }
+  },
+  "files": [
+    "after-home.png",
+    "after-preview-guest-home.png",
+    "after-simulation-start.png",
+    "auth-320dp-200-ime-error.png",
+    "auth-zero.mp4",
+    "before-home.png",
+    "before-preview-home.png",
+    "before-simulation.png",
+    "chart-revisit.mp4",
+    "empty-app-detail.png",
+    "history-disabled-home.png",
+    "home-320dp-font-2.0.png",
+    "home-360dp-font-1.0.png",
+    "home-390dp-font-1.3.png",
+    "home-412dp-font-1.0.png",
+    "insights-hidden-32.png",
+    "insights-reconcealed-32.png",
+    "insights-revealed-36.png",
+    "insights-revealed.png",
+    "mode-active-nested.mp4",
+    "mode-expired-home.mp4",
+    "mode-guest.mp4",
+    "mode-zero.mp4",
+    "onboarding-step1.png",
+    "onboarding-step4.png",
+    "picker-active.png",
+    "picker-complete.png",
+    "picker-undo.png",
+    "preview-active-heavy-home.png",
+    "profile-registered-heavy.png",
+    "qa-fds-ime.png",
+    "qa-rrs-ime.png",
+    "setup-from-membership.png",
+    "setup-from-settings.png",
+    "shield-plans.png",
+    "shield-post-checkout-setup.png",
+    "shield-welcome.png",
+    "simulation-resumed-guest.png",
+    "tabs-all-pairs.mp4",
+    "tabs-rapid.mp4",
+    "visual-enabled-selection-kept.png",
+    "visual-no-scope-off.png",
+    "visual-no-scope-on.png",
+    "visual-scope-configured.png"
+  ],
+  "checked_store_count": 4,
+  "checked_real_stores_unchanged": true,
+  "projection_active": false,
+  "android_density_restored": "Physical density: 294",
+  "font_scale_restored": "1.0",
+  "tip_date": "2026-12-06"
+}

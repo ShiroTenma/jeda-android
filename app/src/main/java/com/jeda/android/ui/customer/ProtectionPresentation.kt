@@ -2,6 +2,14 @@ package com.jeda.android.ui.customer
 
 import com.jeda.android.monitoring.Scoring
 
+internal enum class GuardConfiguration { Off, NoApps, Configured }
+
+internal fun guardConfiguration(enabled: Boolean, appCount: Int) = when {
+    !enabled -> GuardConfiguration.Off
+    appCount == 0 -> GuardConfiguration.NoApps
+    else -> GuardConfiguration.Configured
+}
+
 internal enum class HomeStage {
     Setup, ChooseApps, Off, Waiting, Available, Limited, Unavailable
 }

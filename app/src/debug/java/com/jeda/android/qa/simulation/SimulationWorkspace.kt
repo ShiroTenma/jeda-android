@@ -1,6 +1,10 @@
 package com.jeda.android.qa.simulation
 
 import android.graphics.drawable.GradientDrawable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -19,20 +23,27 @@ import com.jeda.android.ui.customer.*
 import java.time.Instant
 import java.time.ZoneId
 
+internal enum class PreviewIdentity(val label: String) { Guest("Guest preview"), Registered("Registered preview") }
+internal fun startingOrResumedIdentity(starting: PreviewIdentity, resumed: PreviewIdentity?) = resumed ?: starting
+
 internal enum class PreviewPreset(val label: String) { Free("Free"), Active("Active Shield+"), Pending("Pending"), Expired("Expired"), Cancelled("Cancelled until expiry") }
 private enum class Journey(val title: String) { Plans("Shield+"), Checkout("Mock checkout"), Welcome("Shield+"), Setup("Visual Guard setup"), Manage("Membership") }
 
 internal object PreviewLab {
     var scenario by mutableStateOf(DemoPreset.Typical)
-    var registered by mutableStateOf(false)
+    var identity by mutableStateOf(PreviewIdentity.Guest)
     var initialMembership by mutableStateOf(PreviewPreset.Free)
     var state by mutableStateOf<PreviewCustomer?>(null)
-    fun reset() { scenario = DemoPreset.Typical; registered = false; initialMembership = PreviewPreset.Free; state = null }
+    fun reset() { scenario = DemoPreset.Typical; identity = PreviewIdentity.Guest; initialMembership = PreviewPreset.Free; state = null }
 }
 
 internal class PreviewCustomer(private val preset: DemoPreset, registered: Boolean) : CustomerPreview {
     override var onboarding by mutableStateOf(false)
     private var alias by mutableStateOf(registered)
+    val identity get() = if (alias) PreviewIdentity.Registered else PreviewIdentity.Guest
+    private fun hasScope(guard: Guard): Boolean = apps.any { guard in it.eligible(premium) && guard in selections.selected(it.id, it.installedAt) }
+    private fun viableScope() = (scrollOn && hasScope(Guard.SCROLL)) || (premium && visualOn && hasScope(Guard.VISUAL))
+    private fun stopIfNoScope() { if (!viableScope()) stop() }
     private val anchor = Instant.now()
     private var history by mutableStateOf(preset != DemoPreset.Off)
     private var events by mutableStateOf(demoEvents(preset, anchor, ZoneId.systemDefault()))
@@ -55,10 +66,10 @@ internal class PreviewCustomer(private val preset: DemoPreset, registered: Boole
             icon, id != "demo.visual.c", 1, fixture = true)
     }
     override var selections by mutableStateOf(AppSelections(virtualApps.keys.take(2).associateWith { AppSelection(1, setOf(Guard.SCROLL)) })); private set
-    override fun start() { if (ready && consent) running = true }
+    override fun start() { if (ready && consent && viableScope()) running = true }
     override fun stop() { running = false }
-    override fun toggleScroll() { scrollOn = !scrollOn }
-    override fun toggleVisual() { if (premium) visualOn = !visualOn }
+    override fun toggleScroll() { scrollOn = !scrollOn; stopIfNoScope() }
+    override fun toggleVisual() { if (premium) { visualOn = !visualOn; stopIfNoScope() } }
     override fun agree() { consent = true }
     override fun mockPermissions() { if (consent) ready = true }
     override fun revoke(): Boolean { stop(); consent = false; ready = false; return true }
@@ -72,9 +83,10 @@ internal class PreviewCustomer(private val preset: DemoPreset, registered: Boole
         if (guard !in app.eligible(premium)) return false
         val current = selections.selected(id, app.installedAt)
         selections = selections.with(id, app.installedAt, if (enabled) current + guard else current - guard)
+        if (!enabled) stopIfNoScope()
         return true
     }
-    override fun remove(id: String): Boolean { selections = AppSelections(selections.rows - id); return true }
+    override fun remove(id: String): Boolean { selections = AppSelections(selections.rows - id); stopIfNoScope(); return true }
     override fun restore(id: String, prior: AppSelection): Boolean {
         val app = apps.firstOrNull { it.id == id && it.installedAt == prior.installedAt } ?: return false
         val valid = app.eligible(premium).intersect(prior.guards)
@@ -82,7 +94,7 @@ internal class PreviewCustomer(private val preset: DemoPreset, registered: Boole
         selections = selections.with(id, app.installedAt, valid); return true
     }
     override fun registered(value: Boolean) { alias = value }
-    fun expire() { day = maxOf(day, membership.endsAt); membership = membership.atTime(day); if (!premium) visualOn = false }
+    fun expire() { day = maxOf(day, membership.endsAt); membership = membership.atTime(day); if (!premium) { visualOn = false; stopIfNoScope() } }
 
     @Composable override fun Membership(modifier: Modifier, back: () -> Unit, visualSetup: Boolean, home: () -> Unit) {
         var stage by remember(visualSetup) {
@@ -130,11 +142,16 @@ internal class PreviewCustomer(private val preset: DemoPreset, registered: Boole
             when (page) {
                 Journey.Plans -> {
                     PreviewIntro(Mark.ShieldPlus, "Personal protection.", "Explore Visual Guard in the simulated customer experience.")
-                    PreviewPlan.entries.forEach { option ->
-                        Surface(onClick = { plan = option }, shape = JedaSize.CardShape, color = if (plan == option) c.secondaryContainer else c.surface) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = JedaSize.Row).padding(JedaSize.Card), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) { Title(option.label); Note("${option.label} preview plan") }
-                                RadioButton(plan == option, null)
+                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PreviewPlan.entries.forEach { option ->
+                            val selected = plan == option
+                            Surface(shape = JedaSize.CardShape, color = if (selected) c.secondaryContainer else c.surface,
+                                border = BorderStroke(1.dp, if (selected) c.secondary else c.outlineVariant)) {
+                                Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { plan = option }
+                                    .heightIn(min = JedaSize.Row).padding(JedaSize.Card), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) { Title(option.label, selected); Note("${option.label} preview plan") }
+                                    RadioButton(selected, null, colors = RadioButtonDefaults.colors(selectedColor = c.secondary))
+                                }
                             }
                         }
                     }
@@ -153,11 +170,15 @@ internal class PreviewCustomer(private val preset: DemoPreset, registered: Boole
                     PreviewIntro(Mark.Eye, "Content protection", "Choose when Visual Guard is on and which apps it can cover in the preview.")
                     PreferenceGroup("Master preference") {
                         Toggle("Visual Guard preview", visualOn, premium = true) { toggleVisual() }
-                        Note(if (visualOn) "On in preview only." else "Off. Your app choices are kept.", Modifier.padding(start = 15.dp, end = 14.dp, bottom = 12.dp))
+                        Note(when {
+                            !visualOn -> "Off. Your app choices are kept."
+                            !hasScope(Guard.VISUAL) -> "Enabled in preview. Choose at least one app below to configure protection."
+                            else -> "Enabled for selected apps in preview only. This doesn’t start capture."
+                        }, Modifier.padding(start = 15.dp, end = 14.dp, bottom = 12.dp))
                     }
                     PreferenceGroup("Application selection") {
                         val available = apps.filter { selections.selected(it.id, it.installedAt).isNotEmpty() && Guard.VISUAL in it.eligible(premium) }
-                        if (available.isEmpty()) Note("Add a supported app from Apps to configure it here.", Modifier.padding(14.dp))
+                        if (available.isEmpty()) Note("No apps added. Go back or use the Apps tab to add a supported app, then return here.", Modifier.padding(14.dp))
                         available.forEachIndexed { index, app ->
                             if (index > 0) DividerLine()
                             Toggle(app.label, Guard.VISUAL in selections.selected(app.id, app.installedAt),
@@ -236,7 +257,8 @@ internal class PreviewCustomer(private val preset: DemoPreset, registered: Boole
 
 @Composable internal fun SimulationWorkspace(modifier: Modifier, back: () -> Unit, enter: (CustomerPreview) -> Unit, safe: Boolean) {
     fun start(onboarding: Boolean) {
-        val model = PreviewLab.state ?: PreviewCustomer(PreviewLab.scenario, PreviewLab.registered).also { m ->
+        if (!safe) return
+        val model = PreviewLab.state ?: PreviewCustomer(PreviewLab.scenario, PreviewLab.identity == PreviewIdentity.Registered).also { m ->
             val draft = PreviewMembership().begin(PreviewPlan.Yearly)
             val active = draft.complete(PreviewOutcome.Success, 0)
             m.membership = when (PreviewLab.initialMembership) {
@@ -250,12 +272,26 @@ internal class PreviewCustomer(private val preset: DemoPreset, registered: Boole
     Page("Customer simulation", modifier, back) {
         SheetSurface { Note("Isolated preview. No real account, data, permissions, payment or capture.", tint = attentionColor()) }
         if (!safe) Note("Stop actual protection and screen sharing before entering preview.", tint = attentionColor())
-        JedaPicker("Identity", PreviewLab.registered, listOf(false, true), { if (it) "Registered preview" else "Guest preview" }, { PreviewLab.registered = it; PreviewLab.state = null })
-        JedaPicker("Demo activity", PreviewLab.scenario, DemoPreset.entries, { it.label }, { PreviewLab.scenario = it; PreviewLab.state = null })
-        JedaPicker("Starting membership", PreviewLab.initialMembership, PreviewPreset.entries, { it.label }, { PreviewLab.initialMembership = it; PreviewLab.state = null })
-        Action("Enter customer preview", { start(false) }, primary = true, enabled = safe)
+        PreferenceGroup("Starting scenario") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                JedaPicker("Starting identity", PreviewLab.identity, PreviewIdentity.entries, { it.label }) {
+                    if (it != PreviewLab.identity) { PreviewLab.identity = it; PreviewLab.state = null }
+                }
+                JedaPicker("Demo activity", PreviewLab.scenario, DemoPreset.entries, { it.label }) {
+                    if (it != PreviewLab.scenario) { PreviewLab.scenario = it; PreviewLab.state = null }
+                }
+                JedaPicker("Starting membership", PreviewLab.initialMembership, PreviewPreset.entries, { it.label }) {
+                    if (it != PreviewLab.initialMembership) { PreviewLab.initialMembership = it; PreviewLab.state = null }
+                }
+                Note("Changing a preset starts a fresh preview next time.")
+            }
+        }
+        val existing = PreviewLab.state
+        val identity = startingOrResumedIdentity(PreviewLab.identity, existing?.identity)
+        Note(if (existing != null) "Current session: ${identity.label} · ${existing.membershipLabel}" else "Starts as: ${identity.label}")
+        Action(if (existing == null) "Enter customer preview" else "Resume customer preview", { start(false) }, primary = true, enabled = safe)
         Action("Replay onboarding", { start(true) }, neutral = true, enabled = safe)
-        PreviewLab.state?.let { live -> PreferenceGroup("Preview lifecycle") {
+        existing?.let { live -> PreferenceGroup("Preview lifecycle") {
             PrefRow(Mark.Clock, "Advance to preview expiry", live.membershipLabel, live::expire)
         } }
         Action("Reset preview", PreviewLab::reset, neutral = true)

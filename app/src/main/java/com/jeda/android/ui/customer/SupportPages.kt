@@ -42,6 +42,7 @@ import com.jeda.android.monitoring.GuardPreferences
 
 @Composable internal fun PrivacyPage(modifier: Modifier, visualRunning: Boolean, back: () -> Unit,
     stop: () -> Unit, feedback: (String) -> Unit, preview: CustomerPreview? = null, revoke: () -> Boolean) {
+    val visits = LocalChartVisits.current
     val consent = preview?.consent ?: GuardPreferences.activityConsent.collectAsState().value
     val history = preview?.activity?.enabled ?: GuardHistory.optIn.collectAsState().value
     var dialog by remember { mutableStateOf("") }
@@ -88,9 +89,14 @@ import com.jeda.android.monitoring.GuardPreferences
             JedaDialog(title, if (preview != null) "Affects demo state only. $body" else body, confirm, { dialog = "" }, dialog != "enable") {
                     when (dialog) {
                         "enable" -> feedback(if ((preview?.setHistory(true) ?: GuardHistory.setEnabled(true))) "Activity history enabled" else "Couldn’t save activity history preference")
-                        "disable" -> feedback(if ((preview?.setHistory(false) ?: GuardHistory.setEnabled(false))) "Activity history turned off" else "Couldn’t turn off activity history")
+                        "disable" -> {
+                            val saved = preview?.setHistory(false) ?: GuardHistory.setEnabled(false)
+                            if (saved) visits?.clear()
+                            feedback(if (saved) "Activity history turned off" else "Couldn’t turn off activity history")
+                        }
                         "revoke" -> feedback(if (revoke()) "Monitoring consent withdrawn" else "Protection stopped; consent change couldn’t be saved")
                         else -> if (preview?.clearHistory() ?: GuardHistory.clear()) {
+                            visits?.clear()
                             if (preview == null) com.jeda.android.monitoring.MonitoringManager.interventions.reset()
                             feedback("Local activity history deleted")
                         } else feedback("Couldn’t delete local activity history")

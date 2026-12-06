@@ -38,8 +38,9 @@ internal fun supportedApps(context: Context): List<InstalledApp> {
 @Composable internal fun HomePage(modifier: Modifier, started: Boolean, ready: Boolean, scrollOn: Boolean,
     scrollCount: Int, scroll: Scoring, visualRunning: Boolean, visualStarting: Boolean, visual: Scoring,
     start: () -> Unit, stop: () -> Unit, permissions: () -> Unit, apps: () -> Unit,
-    toggleScroll: () -> Unit, visualDetails: () -> Unit, activity: () -> Unit, historySetup: () -> Unit, visualHistory: Boolean, screenVisible: Boolean, preview: CustomerPreview? = null) {
+    toggleScroll: () -> Unit, visualDetails: () -> Unit, activity: () -> Unit, historySetup: () -> Unit, visualHistory: Boolean, screenVisible: Boolean, preview: CustomerPreview? = null, visualCount: Int = 0) {
     val c = MaterialTheme.colorScheme
+    val anyRunning = started || visualRunning || visualStarting
     val stage = homeStage(started, ready, scrollOn, scrollCount, scroll, visualRunning, visual)
     val description: (HomeStage) -> String = { state -> when (state) {
         HomeStage.Setup -> "Allow the permissions needed to show Mindful Pauses."
@@ -50,6 +51,12 @@ internal fun supportedApps(context: Context): List<InstalledApp> {
         HomeStage.Limited -> "One guard needs attention."
         HomeStage.Unavailable -> if (scroll == Scoring.DISPLAY_UNAVAILABLE || visual == Scoring.DISPLAY_UNAVAILABLE) "JEDA couldn’t show a pause. Check device permissions." else "JEDA can’t check activity right now. It will retry in your selected apps."
     }
+    }
+    val operationalBody = when {
+        preview != null && started -> "Simulated only. No monitoring or scoring."
+        visualStarting -> "Android is starting the authorized QA sharing session."
+        stage == HomeStage.Off && !scrollOn -> "Turn on Scroll Guard before starting protection."
+        else -> description(stage)
     }
     val amber = attentionColor()
     val tone = when (stage) {
@@ -75,15 +82,15 @@ internal fun supportedApps(context: Context): List<InstalledApp> {
                 }
                 Column(Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (preview != null && started) "Protection preview running" else statusTitle(stage), style = MaterialTheme.typography.headlineSmall,
+                        Text(if (preview != null && started) "Protection preview running" else if (visualStarting) "Starting screen sharing" else statusTitle(stage), style = MaterialTheme.typography.headlineSmall,
                             color = c.onSurface, fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-                        Note(if (preview != null && started) "Simulated only. No monitoring or scoring." else description(stage), Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        Note(operationalBody, Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                             textAlign = TextAlign.Center)
                 }
             }
             when {
-                started -> Action(if (preview == null) "Stop all protection" else "Stop protection preview", stop, neutral = true)
+                anyRunning -> Action(if (preview == null) "Stop all protection" else "Stop protection preview", stop, neutral = true)
                 !ready -> Action("Review permissions", permissions, primary = true, attention = true)
                 scrollCount == 0 -> Action("Choose apps", apps, primary = true, attention = true)
                 !scrollOn -> Action("Turn on Scroll Guard", toggleScroll, primary = true)
@@ -99,8 +106,9 @@ internal fun supportedApps(context: Context): List<InstalledApp> {
                         Title("Scroll Guard")
                         Note(when {
                             !scrollOn -> "Off"
+                            scrollCount == 0 -> "No apps selected"
                             !ready -> "Setup needed"
-                            !started || scrollCount == 0 -> "Not running"
+                            !started -> "Configured · Not running"
                             scroll.failed() -> "Unavailable"
                             scroll == Scoring.AVAILABLE -> "Active"
                             else -> "Waiting"
@@ -113,7 +121,11 @@ internal fun supportedApps(context: Context): List<InstalledApp> {
             SheetSurface(Modifier.clip(JedaSize.CardShape).clickable(onClick = visualDetails), premium = true, verticalInset = 8) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MarkBadge(Mark.Eye, c.secondary)
-                    Column(Modifier.weight(1f)) { Title("Visual Guard", true); Note(if (preview?.premium == true) "Preview preferences · No capture" else "Content protection") }
+                    Column(Modifier.weight(1f)) { Title("Visual Guard", true); Note(if (preview?.premium == true) when (guardConfiguration(preview.visualOn, visualCount)) {
+                            GuardConfiguration.Off -> "Off · App preferences kept"
+                            GuardConfiguration.NoApps -> "Enabled · Choose apps"
+                            GuardConfiguration.Configured -> "$visualCount configured · Preview only"
+                        } else "Content protection") }
                     if (preview?.premium == true) GuardSwitch(preview.visualOn, "Visual Guard preview", { preview.toggleVisual() }, premium = true)
                     else if (!visualRunning) Glyph(Mark.Lock, c.secondary)
                 }

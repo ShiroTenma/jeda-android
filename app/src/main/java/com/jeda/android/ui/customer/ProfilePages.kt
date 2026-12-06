@@ -45,7 +45,8 @@ internal fun membershipStatus(session: UserSession) = when {
                     Note(if (preview != null) "${preview.membershipLabel} · Preview" else if (guest) "On this device · JEDA Free" else session.email ?: "Signed in")
                 }
             }
-            if (guest) Action("Sign in or register", account, neutral = true) else Link("Sign out", account)
+            if (guest) Action(if (preview == null) "Sign in or register" else "Simulate sign-in or registration", account, neutral = true)
+            else Link(if (preview == null) "Sign out" else "Sign out of preview", account)
         }
         ContentSection {
             Row(verticalAlignment = Alignment.CenterVertically,
@@ -69,7 +70,7 @@ internal fun membershipStatus(session: UserSession) = when {
             MarkBadge(Mark.ShieldPlus, c.secondary)
             Column(Modifier.weight(1f)) { Title(status); Note("Your current plan") }
         }
-        Link(action, open, premium = true)
+        PrefRow(Mark.Arrow, action, click = open, premium = true)
     }
 }
 

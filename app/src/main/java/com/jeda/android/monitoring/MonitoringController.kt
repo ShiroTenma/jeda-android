@@ -50,6 +50,17 @@ class MonitoringController {
         return _state.value
     }
 
+    /** Ignore only events from the attached JEDA overlay, never all JEDA windows. */
+    internal fun updateWindowForeground(
+        eventPackage: String?, eventWindow: Int, ownPackage: String, overlayWindow: Int?,
+        selectedPackage: (String?) -> String?
+    ): Boolean {
+        if (!enabled) return false
+        if (eventPackage == ownPackage && eventWindow >= 0 && eventWindow != Int.MAX_VALUE && eventWindow == overlayWindow) return false
+        onForegroundPackage(selectedPackage(eventPackage))
+        return true
+    }
+
     fun onForegroundPackage(packageName: String?): MonitoringState {
         _foregroundPackage.value = packageName
         return updateMonitoringState(isInterventionActive = false, isCooldown = false)

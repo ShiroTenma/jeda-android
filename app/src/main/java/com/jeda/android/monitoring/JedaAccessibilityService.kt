@@ -2,6 +2,7 @@ package com.jeda.android.monitoring
 
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
+import com.jeda.android.monitoring.intervention.PauseEnd
 
 class JedaAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
@@ -15,7 +16,7 @@ class JedaAccessibilityService : AccessibilityService() {
             instance = null
             ScrollTrace.record { "ACCESSIBILITY_DISCONNECTED" }
             if (MonitoringManager.controller.enabledFlow.value) {
-                MonitoringManager.stopMonitoring(applicationContext)
+                MonitoringManager.stopMonitoring(applicationContext, PauseEnd.ACCESSIBILITY_DISCONNECTED)
             }
         }
         super.onDestroy()
@@ -27,7 +28,7 @@ class JedaAccessibilityService : AccessibilityService() {
         val packageName = event.packageName?.toString()
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                MonitoringManager.foreground(packageName)
+                MonitoringManager.onWindowStateChanged(packageName, event.windowId)
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 ScrollTrace.once(ScrollTrace.Stage.SCROLL_RECEIVED)
@@ -37,12 +38,8 @@ class JedaAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * Deliberately empty. UC-08 is the only sanctioned stop path, and the system
-     * calls this whenever another accessibility service takes priority — wiring it
-     * to stop would let an unrelated service silently end a monitoring session.
-     */
-    override fun onInterrupt() { MonitoringManager.foreground(null) }
+    // Treat the foreground as ambiguous until another window event arrives.
+    override fun onInterrupt() { MonitoringManager.foreground(null, PauseEnd.ACCESSIBILITY_INTERRUPTED) }
 
     companion object {
         var instance: JedaAccessibilityService? = null

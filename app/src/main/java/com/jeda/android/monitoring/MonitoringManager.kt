@@ -17,6 +17,7 @@ import com.jeda.android.monitoring.behavior.SystemBehaviorClock
 import com.jeda.android.monitoring.intervention.AppPauseCoordinator
 import com.jeda.android.monitoring.intervention.InterventionController
 import com.jeda.android.monitoring.intervention.PauseKind
+import com.jeda.android.monitoring.intervention.PauseEnd
 import com.jeda.android.monitoring.intervention.PrefsTimestampStore
 import com.jeda.android.monitoring.visual.VisualSamplingManager
 import com.jeda.android.ui.intervention.InterventionOverlay
@@ -31,7 +32,9 @@ object MonitoringManager {
         override fun nowMillis(): Long = SystemClock.elapsedRealtime()
     })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val pauses = AppPauseCoordinator(SystemClock::elapsedRealtime)
+    private val pauses = AppPauseCoordinator(onEnded = { kind, reason ->
+        ScrollTrace.record { "PAUSE_ENDED kind=$kind reason=$reason" }
+    }, now = SystemClock::elapsedRealtime)
     private val behaviorGeneration = ObservationGeneration()
     private val _scrollIntent = MutableStateFlow(true)
     internal val scrollIntent = _scrollIntent.asStateFlow()
@@ -56,7 +59,9 @@ object MonitoringManager {
         _scrollIntent.value = prefs().getBoolean("scroll_enabled", true)
         interventions = InterventionController(SystemBehaviorClock, PrefsTimestampStore(app, "soft_interventions"))
         ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) { if (run != null) stopMonitoring(context) else foreground(null) }
+            override fun onReceive(context: Context, intent: Intent) {
+                if (run != null) stopMonitoring(context, PauseEnd.SCREEN_LOCKED) else foreground(null, PauseEnd.SCREEN_LOCKED)
+            }
         }, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             AuthSessionManager.sessionFlow.collect {
@@ -103,10 +108,10 @@ object MonitoringManager {
             while (isActive) {
                 delay(250L)
                 if (!deviceReady()) {
-                    stopMonitoring(app)
+                    stopMonitoring(app, PauseEnd.DEVICE_NOT_READY)
                     break
                 }
-                if (controller.foregroundPackage != null && !unlocked()) foreground(null)
+                if (controller.foregroundPackage != null && !unlocked()) foreground(null, PauseEnd.SCREEN_LOCKED)
                 reconcile()
                 val completed = aggregator.consumeCompletedWindow() ?: continue
                 ScrollTrace.record { "SNAPSHOT_READY" }
@@ -117,17 +122,17 @@ object MonitoringManager {
         return controller.enabled
     }
 
-    fun stopMonitoring(context: Context) {
-        if (controller.enabled) ScrollTrace.record { "STOP" }
+    fun stopMonitoring(context: Context) = stopMonitoring(context, PauseEnd.STOP)
+
+    internal fun stopMonitoring(context: Context, reason: PauseEnd) {
+        if (controller.enabled) ScrollTrace.record { "STOP reason=$reason" }
         controller.stop()
         heartbeat?.cancel(); heartbeat = null
         clearBehavior()
         behaviorCooldown = 0L
         _scrollStatus.value = Scoring.WAITING
-        pauses.clear()
-        if (render.value != null) event(ProtectionEvent(EventKind.RELEASED))
-        render.value = null
-        InterventionOverlay.hide()
+        pauses.clear(reason = reason)
+        hideOverlay(reason.name)
         VisualSamplingManager.stopService(context)
         val finished = run
         run = null
@@ -138,7 +143,7 @@ object MonitoringManager {
     internal fun setScrollEnabled(enabled: Boolean): Boolean {
         if (!prefs().edit().putBoolean("scroll_enabled", enabled).commit()) return false
         _scrollIntent.value = enabled
-        if (!enabled) pauses.clear(PauseKind.MINDFUL)
+        if (!enabled) pauses.clear(PauseKind.MINDFUL, PauseEnd.GUARD_DISABLED)
         _scrollStatus.value = Scoring.WAITING
         reconcile()
         return true
@@ -151,10 +156,25 @@ object MonitoringManager {
         foreground(controller.foregroundPackage)
     }
 
-    internal fun foreground(packageName: String?) {
-        if (!controller.enabled) return
-        controller.onForegroundPackage(packageName?.takeIf { selected(it, Guard.SCROLL) || selected(it, Guard.VISUAL) })
+    internal fun onWindowStateChanged(packageName: String?, windowId: Int) {
+        val owned = packageName == app.packageName
+        val overlayId = if (owned && render.value != null) InterventionOverlay.accessibilityWindowId() else null
+        if (!controller.updateWindowForeground(packageName, windowId, app.packageName, overlayId, ::selectedForeground)) {
+            ScrollTrace.record { "WINDOW_STATE source=OVERLAY ignored=true" }
+            return
+        }
+        if (render.value != null) ScrollTrace.record {
+            "WINDOW_STATE source=${if (owned) "JEDA_ACTIVITY" else if (packageName == null) "UNKNOWN" else "APP_TRANSITION"} target_retained=${render.value?.pause?.packageName == controller.foregroundPackage}"
+        }
         reconcile()
+    }
+
+    private fun selectedForeground(packageName: String?) = packageName?.takeIf { selected(it, Guard.SCROLL) || selected(it, Guard.VISUAL) }
+
+    internal fun foreground(packageName: String?, reason: PauseEnd = PauseEnd.TARGET_LEFT) {
+        if (!controller.enabled) return
+        controller.onForegroundPackage(selectedForeground(packageName))
+        reconcile(reason)
     }
 
     internal fun scroll(packageName: String) {
@@ -176,8 +196,8 @@ object MonitoringManager {
         deviceReady() && unlocked() && controller.foregroundPackage == packageName &&
         selected(packageName, Guard.SCROLL) && pauses.visible(packageName) == null
 
-    internal fun reconcile() {
-        syncOverlay()
+    internal fun reconcile(reason: PauseEnd = PauseEnd.TARGET_LEFT) {
+        syncOverlay(reason)
         val eligible = controller.foregroundPackage?.takeIf(::canObserveScroll)
         val previous = behaviorGeneration.current
         if (behaviorGeneration.move(eligible, SystemClock.elapsedRealtime())) {
@@ -239,21 +259,28 @@ object MonitoringManager {
     internal fun blocksCapture(packageName: String): Boolean = pauses.visible(packageName) != null || render.value != null
 
     internal fun clearVisualPause() {
-        pauses.clear(PauseKind.EXTENDED)
-        syncOverlay()
+        pauses.clear(PauseKind.EXTENDED, PauseEnd.CAPTURE_UNAVAILABLE)
+        syncOverlay(PauseEnd.CAPTURE_UNAVAILABLE)
     }
 
-    private fun syncOverlay() {
+    private fun syncOverlay(mismatch: PauseEnd) {
         if (::app.isInitialized && controller.enabled && deviceReady() && unlocked()) {
             val current = pauses.current()
-            if (current?.kind == PauseKind.EXTENDED && !VisualSamplingManager.canRestrict(current.packageName)) pauses.clear(PauseKind.EXTENDED)
-            if (current?.kind == PauseKind.MINDFUL && ((run == null && !_scrollIntent.value) || !selected(current.packageName, Guard.SCROLL))) pauses.clear(PauseKind.MINDFUL)
-            val pause = pauses.visible(controller.foregroundPackage)
+            if (current?.kind == PauseKind.EXTENDED && !VisualSamplingManager.canRestrict(current.packageName))
+                pauses.clear(PauseKind.EXTENDED, PauseEnd.CAPTURE_UNAVAILABLE)
+            if (current?.kind == PauseKind.MINDFUL && ((run == null && !_scrollIntent.value) || !selected(current.packageName, Guard.SCROLL)))
+                pauses.clear(PauseKind.MINDFUL, PauseEnd.GUARD_DISABLED)
+            val pause = pauses.visible(controller.foregroundPackage, mismatch)
             if (pause != null) {
-                render.value = PauseRender(pause, pause.remaining(SystemClock.elapsedRealtime()))
+                val previous = render.value
+                val remaining = pause.remaining(SystemClock.elapsedRealtime())
+                render.value = PauseRender(pause, remaining)
+                if (previous?.pause !== pause) ScrollTrace.record { "PAUSE_SHOW kind=${pause.kind} seconds=${pause.seconds} remaining=$remaining" }
+                else if (previous.remaining != remaining) ScrollTrace.record { "PAUSE_TICK kind=${pause.kind} remaining=$remaining" }
                 if (InterventionOverlay.show(app, render,
                         onDrawn = { drawn ->
                             if (pauses.visible(controller.foregroundPackage) === drawn && pauses.acknowledge(drawn)) {
+                                ScrollTrace.record { "PAUSE_DISPLAYED kind=${drawn.kind}" }
                                 if (drawn.kind == PauseKind.MINDFUL) ScrollTrace.record { "MINDFUL_PAUSE_DISPLAYED" }
                                 val active = run
                                 if (active == null) {
@@ -265,7 +292,7 @@ object MonitoringManager {
                         },
                         onLeave = { drawn ->
                             if (pauses.visible(controller.foregroundPackage) === drawn) {
-                                foreground(null)
+                                foreground(null, PauseEnd.LEAVE_ACTION)
                                 JedaAccessibilityService.sendHome()
                             }
                         }, onStop = { stopMonitoring(app) }, qaLabel = if (run != null) "Live protection" else null)) return
@@ -274,11 +301,21 @@ object MonitoringManager {
                     _scrollStatus.value = Scoring.DISPLAY_UNAVAILABLE
                 } else VisualSamplingManager.markDisplayUnavailable()
                 event(ProtectionEvent(EventKind.DISPLAY_FAILED, if (pause.kind == PauseKind.MINDFUL) Guard.SCROLL else Guard.VISUAL))
-                pauses.clear()
+                pauses.clear(reason = PauseEnd.DISPLAY_FAILED)
+                hideOverlay(PauseEnd.DISPLAY_FAILED.name)
+                return
             }
         }
-        if (render.value?.pause?.kind == PauseKind.MINDFUL) ScrollTrace.record { "MINDFUL_PAUSE_RELEASED" }
-        if (render.value != null) event(ProtectionEvent(EventKind.RELEASED))
+        // The coordinator logs the exact termination reason; Extended may simply be hidden.
+        hideOverlay(if (pauses.current() != null) mismatch.name else "NO_ACTIVE_PAUSE")
+    }
+
+    private fun hideOverlay(reason: String) {
+        render.value?.let { previous ->
+            ScrollTrace.record { "PAUSE_HIDDEN kind=${previous.pause.kind} reason=$reason remaining=${previous.pause.remaining(SystemClock.elapsedRealtime())}" }
+            if (previous.pause.kind == PauseKind.MINDFUL) ScrollTrace.record { "MINDFUL_PAUSE_RELEASED" }
+            event(ProtectionEvent(EventKind.RELEASED))
+        }
         render.value = null
         InterventionOverlay.hide()
     }

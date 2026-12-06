@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 
 /** Non-exported, app-owned foreground target. Never overlays a third-party app. */
 internal class QaTargetActivity : ComponentActivity() {
-    private val coordinator = AppPauseCoordinator(SystemClock::elapsedRealtime)
+    private val coordinator = AppPauseCoordinator(now = SystemClock::elapsedRealtime)
     private val render = MutableStateFlow<PauseRender?>(null)
     private var work: Job? = null
     private var executed = false

@@ -16,6 +16,8 @@ data class BackendConfig(
     val isUsable: Boolean
         get() = HOST_PATTERN.matches(host) && port in 1..65535 && timeoutSeconds > 0
 
+    override fun toString(): String = "BackendConfig(host=$host, port=$port, timeoutSeconds=$timeoutSeconds, useHttps=$useHttps)"
+
     companion object {
         private val HOST_PATTERN = Regex("[A-Za-z0-9](?:[A-Za-z0-9.\\-]*[A-Za-z0-9])?\\.?")
         const val DEFAULT_HOST = "jeda-backend"

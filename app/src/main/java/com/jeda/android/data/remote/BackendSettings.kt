@@ -20,8 +20,9 @@ object BackendSettings {
     val configFlow: StateFlow<BackendConfig> = _config.asStateFlow()
     val config: BackendConfig get() = _config.value
 
+    @Synchronized
     fun init(context: Context) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = preferences(context)
         _config.value = BackendConfig(
             host = prefs.getString(KEY_HOST, null) ?: BackendConfig.DEFAULT_HOST,
             port = prefs.getInt(KEY_PORT, BackendConfig.DEFAULT_PORT),
@@ -31,19 +32,20 @@ object BackendSettings {
         )
     }
 
-    fun update(context: Context, config: BackendConfig) {
-        if (!BuildConfig.DEBUG) return
+    @Synchronized
+    fun update(context: Context, config: BackendConfig): Boolean {
+        if (!BuildConfig.DEBUG || !config.useHttps || !config.isUsable) return false
         val current = _config.value
-        val next = config.copy(useHttps = !BuildConfig.DEBUG || config.useHttps)
-        val saved = if (next.baseUrl != current.baseUrl && next.token == current.token) next.copy(token = "") else next
-        val editor = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        val saved = endpointDraft(current, config.host, config.port, config.useHttps, config.token)
+        val editor = preferences(context).edit()
             .putString(KEY_HOST, saved.host)
             .putInt(KEY_PORT, saved.port)
             .putInt(KEY_TIMEOUT, saved.timeoutSeconds)
             .putBoolean(KEY_HTTPS, saved.useHttps)
-        TokenStorage.put(editor, KEY_TOKEN, saved.token).apply()
-        _config.value = saved
+        val committed = runCatching { TokenStorage.putRequired(editor, KEY_TOKEN, saved.token).commit() }.getOrDefault(false)
+        if (committed) _config.value = saved
+        return committed
     }
+
+    private fun preferences(context: Context) = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 }

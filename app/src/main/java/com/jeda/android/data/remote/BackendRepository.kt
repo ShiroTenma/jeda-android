@@ -3,7 +3,6 @@ package com.jeda.android.data.remote
 import com.jeda.android.monitoring.behavior.BehavioralSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.InterruptedIOException
@@ -29,26 +28,34 @@ sealed interface BackendStatus {
  * thrown. Monitoring never depends on the backend being reachable.
  */
 object BackendRepository {
-    private val _status = MutableStateFlow<BackendStatus>(BackendStatus.Unknown)
-    val statusFlow: StateFlow<BackendStatus> = _status.asStateFlow()
-    val status: BackendStatus get() = _status.value
+    internal data class EndpointHealth(val config: BackendConfig, val status: BackendStatus)
 
-    suspend fun checkHealth(config: BackendConfig): BackendStatus {
-        if (!config.isUsable) {
-            _status.value = BackendStatus.Offline("Backend address is incomplete")
-            return _status.value
+    private val _health = MutableStateFlow<EndpointHealth?>(null)
+    internal val health = _health.asStateFlow()
+
+    internal suspend fun checkAppHealth(config: BackendConfig) {
+        if (BackendSettings.config != config) return
+        val checking = EndpointHealth(config, BackendStatus.Connecting)
+        _health.value = checking
+        val result = probeHealth(config)
+        if (_health.value === checking && BackendSettings.config == config) {
+            _health.value = EndpointHealth(config, result)
         }
+    }
 
-        _status.value = BackendStatus.Connecting
-        val result = withContext(Dispatchers.IO) {
-            runCatching { BackendClient.api(config).health() }
+    internal suspend fun probeHealth(config: BackendConfig): BackendStatus {
+        if (!config.isUsable) return BackendStatus.Offline("Backend address is incomplete")
+        return withContext(Dispatchers.IO) {
+            try {
+                val health = BackendClient.api(config).health()
+                if (health.status == "ok") BackendStatus.Online(health.service.take(48), health.version.take(16))
+                else BackendStatus.Offline("Backend did not report readiness")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                BackendStatus.Offline(failure.readableReason())
+            }
         }
-
-        _status.value = result.fold(
-            onSuccess = { BackendStatus.Online(it.service, it.version) },
-            onFailure = { BackendStatus.Offline(it.readableReason()) }
-        )
-        return _status.value
     }
 
     suspend fun analyzeBehavior(
@@ -188,6 +195,8 @@ object BackendRepository {
         is UnknownHostException -> "Cannot resolve the backend hostname"
         is ConnectException -> "Backend refused the connection"
         is SocketTimeoutException, is InterruptedIOException -> "Backend timed out"
-        else -> message?.takeIf { it.isNotBlank() } ?: "Unknown transport error"
+        is javax.net.ssl.SSLException -> "TLS verification failed"
+        is retrofit2.HttpException -> "Backend returned HTTP ${code()}"
+        else -> "Connection failed"
     }
 }

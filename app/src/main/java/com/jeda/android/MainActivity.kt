@@ -111,10 +111,13 @@ class MainActivity : ComponentActivity() {
         if (!BuildConfig.DEBUG || next == BackendSettings.config) return
         val changesServer = BackendSettings.config.baseUrl != next.baseUrl
         MonitoringManager.stopMonitoring(applicationContext)
+        var saved = false
+        val persist = { saved = BackendSettings.update(applicationContext, next) }
         if (changesServer && AuthSessionManager.sessionFlow.value.token != null) {
-            AuthSessionManager.signOut(applicationContext) { BackendSettings.update(applicationContext, next) }
-        } else BackendSettings.update(applicationContext, next)
-        BackendRepository.checkHealth(BackendSettings.config)
+            AuthSessionManager.signOut(applicationContext, persist)
+        } else persist()
+        Toast.makeText(this, if (saved) "App backend saved" else "Could not save app backend settings", Toast.LENGTH_SHORT).show()
+        if (saved) BackendRepository.checkAppHealth(BackendSettings.config)
     }
 
     private fun requestNotificationPermissionIfNeeded() {

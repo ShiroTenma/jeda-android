@@ -35,14 +35,11 @@ object BackendClient {
                 if (!config.useHttps && (path.startsWith("/api/auth/") || path.startsWith("/api/subscription/"))) {
                     throw java.io.IOException("Account actions require HTTPS")
                 }
-                val request = if (config.token.isBlank() || chain.request().header("Authorization") != null) {
-                    chain.request()
-                } else {
-                    chain.request().newBuilder()
-                        .header("Authorization", "Bearer ${config.token}")
-                        .build()
-                }
-                chain.proceed(request)
+                val request = chain.request()
+                val existing = request.header("Authorization")
+                val authorization = engineAuthorization(config, path, existing)
+                chain.proceed(if (authorization == existing || authorization == null) request
+                    else request.newBuilder().header("Authorization", authorization).build())
             }
             .build()
 

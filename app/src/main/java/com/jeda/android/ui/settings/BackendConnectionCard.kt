@@ -46,7 +46,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jeda.android.data.remote.BackendConfig
-import com.jeda.android.BuildConfig
+import com.jeda.android.data.remote.endpointDraft
 import com.jeda.android.data.remote.BackendStatus
 import kotlinx.coroutines.launch
 
@@ -59,6 +59,8 @@ fun BackendConnectionCard(
     status: BackendStatus,
     onSave: (BackendConfig) -> Unit,
     onTest: suspend () -> Unit,
+    title: String,
+    requireHttps: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -66,8 +68,8 @@ fun BackendConnectionCard(
 
     var host by remember(config) { mutableStateOf(config.host) }
     var port by remember(config) { mutableStateOf(config.port.toString()) }
-    var token by remember(config) { mutableStateOf(config.token) }
-    var useHttps by remember(config) { mutableStateOf(config.useHttps) }
+    var token by remember(config) { mutableStateOf("") }
+    var useHttps by remember(config, requireHttps) { mutableStateOf(requireHttps || config.useHttps) }
     var testing by remember { mutableStateOf(false) }
 
     val portValue = port.toIntOrNull()
@@ -89,7 +91,7 @@ fun BackendConnectionCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Server connection",
+                        text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -195,6 +197,9 @@ fun BackendConnectionCard(
                         value = token,
                         onValueChange = { token = it },
                         label = { Text("Backend token") },
+                        supportingText = { Text(if (config.token.isNotBlank()) "Token saved for this address. Enter a value only to replace it." else "Required for protected scoring, not for health or account login.") },
+                        enabled = useHttps,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -211,7 +216,7 @@ fun BackendConnectionCard(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    if (BuildConfig.DEBUG) {
+                    if (!requireHttps) {
                         androidx.compose.material3.Checkbox(checked = useHttps, onCheckedChange = { useHttps = it })
                         Text(
                             if (useHttps) "Use HTTPS" else "HTTP is for the private debug demo only. Turn on HTTPS for other servers.",
@@ -221,7 +226,10 @@ fun BackendConnectionCard(
                     } else {
                         Text("HTTPS required", style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
                     }
-                    val draft = config.copy(host = host.trim(), port = portValue ?: 0, token = token.trim(), useHttps = useHttps)
+                    val draft = endpointDraft(config, host, portValue ?: 0, useHttps, token)
+                    if (!draft.baseUrl.equals(config.baseUrl, ignoreCase = true)) {
+                        Text("Changing the address clears the previous token. Enter a token for the new HTTPS address.", style = MaterialTheme.typography.bodySmall)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -240,8 +248,7 @@ fun BackendConnectionCard(
                             onClick = {
                                 testing = true
                                 scope.launch {
-                                    onTest()
-                                    testing = false
+                                    try { onTest() } finally { testing = false }
                                 }
                             },
                             enabled = !testing && draft == config && config.isUsable,

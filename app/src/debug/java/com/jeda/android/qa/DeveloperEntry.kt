@@ -41,7 +41,7 @@ import java.util.UUID
 
 private enum class QaScreen(val title: String) {
     Index("Developer settings"), Experience("Customer experience"), Protection("Protection testing"),
-    Backend("Backend connection"), AccountEndpoint("App account endpoint"), Failure("Failure simulation"), Results("Session diagnostics"),
+    Backend("Temporary QA backend"), AccountEndpoint("App backend · saved"), Failure("Failure simulation"), Results("Session diagnostics"),
     Preview("Pause preview")
 }
 private enum class Fault(val label: String) {
@@ -71,11 +71,14 @@ private enum class Fault(val label: String) {
     var target by remember { mutableStateOf<InstalledApp?>(null) }
     var observed by remember { mutableStateOf<BackendStatus>(BackendStatus.Unknown) }
     var checkedAt by remember { mutableStateOf<Instant?>(null) }
-    var config by remember { mutableStateOf(BackendSettings.config.copy(token = "")) }
+
     var connectedTo by remember { mutableStateOf<BackendConfig?>(null) }
     var accountEndpointConfirmation by remember { mutableStateOf<BackendConfig?>(null) }
     val accountConfig by BackendSettings.configFlow.collectAsState()
-    val accountHealth by BackendRepository.statusFlow.collectAsState()
+    val qaOverride by qaEndpointSession.override.collectAsState()
+    val config = qaOverride ?: accountConfig.copy(token = "")
+    val accountHealth by BackendRepository.health.collectAsState()
+    LaunchedEffect(config) { observed = BackendStatus.Unknown; connectedTo = null; checkedAt = null }
     var pendingProjection by remember { mutableStateOf<LiveQaRun?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var confirm by remember { mutableStateOf(false) }
@@ -108,7 +111,7 @@ private enum class Fault(val label: String) {
         when (screen) {
             QaScreen.Index -> { stop(); back() }
             QaScreen.Preview -> open(QaScreen.Protection, true)
-            QaScreen.AccountEndpoint -> open(QaScreen.Backend, true)
+            QaScreen.AccountEndpoint -> open(QaScreen.Index, true)
             else -> open(QaScreen.Index, true)
         }
     }
@@ -224,7 +227,8 @@ private enum class Fault(val label: String) {
                     PrefRow(Mark.Chart, "Live diagnostics", "Actual requests, decisions and display acknowledgements", { open(QaScreen.Results) })
                 }
                 PreferenceGroup("System & evidence") {
-                    PrefRow(Mark.Sliders, "Backend connection", "QA endpoint, health and Android permissions", { open(QaScreen.Backend) }); DividerLine()
+                    PrefRow(Mark.Account, "App backend", "Saved on device · account and normal protection", { open(QaScreen.AccountEndpoint) }); DividerLine()
+                    PrefRow(Mark.Sliders, "Temporary QA backend", "For developer tests only · resets on process restart", { open(QaScreen.Backend) }); DividerLine()
                     PrefRow(Mark.Warning, "Failure simulation", "Local scoped test only", { open(QaScreen.Failure) }); DividerLine()
                     PrefRow(Mark.Info, "Test results & export", "Redacted events; no automatic verdict", { open(QaScreen.Results) }); DividerLine()
                     PrefRow(Mark.Back, "Reset QA", "Clears test state, not customer data", { reset = true })
@@ -263,34 +267,28 @@ private enum class Fault(val label: String) {
                 }
             }
             QaScreen.Backend -> {
-                Note("Connection settings here are temporary and do not change normal server or account settings.")
-                BackendConnectionCard(config, observed, { next -> config = next; connectedTo = null; observed = BackendStatus.Unknown; checkedAt = null }, {
+                Note("QA settings are kept until JEDA restarts or you reset QA. They do not change the saved app backend or normal protection.")
+                BackendConnectionCard(config, observed.takeIf { connectedTo == config || it !is BackendStatus.Online } ?: BackendStatus.Unknown,
+                    { next -> qaEndpointSession.save(next) }, {
                     val test = config
-                    job?.cancel()
-                    job = scope.launch {
-                        observed = BackendStatus.Connecting
-                        val result = runCatching {
-                            check(trustedTransport(test)) { "Unsafe QA transport" }
-                            BackendClient.api(test).health().also { check(it.status == "ok") }
-                        }
-                        if (config == test) {
-                            observed = result.fold({ BackendStatus.Online("JEDA backend", it.version.take(16)) },
-                                { BackendStatus.Offline(when (it) { is java.net.SocketTimeoutException -> "Timed out"; is javax.net.ssl.SSLException -> "TLS verification failed"; else -> "Connection failed" }) })
-                            checkedAt = Instant.now(); connectedTo = test.takeIf { observed is BackendStatus.Online }
-                        }
+                    observed = BackendStatus.Connecting
+                    val result = if (trustedTransport(test)) BackendRepository.probeHealth(test)
+                        else BackendStatus.Offline("Use HTTPS or debug loopback")
+                    if (qaEndpointSession.current(BackendSettings.config) == test) {
+                        observed = result
+                        checkedAt = Instant.now(); connectedTo = test.takeIf { result is BackendStatus.Online }
                     }
-                })
+                }, title = "QA connection", requireHttps = false)
                 checkedAt?.let { Note("Last check: $it. Health does not verify scoring authorization.") }
                 PrefRow(Mark.Phone, "Android Accessibility", if (isAccessibilityServiceEnabled(context)) "Enabled in settings" else "Not enabled", { openAccessibilitySettings(context) })
                 PrefRow(Mark.Phone, "Display over other apps", if (canDrawOverlays(context)) "Allowed" else "Not allowed", { openOverlaySettings(context) })
-                PrefRow(Mark.Account, "App account endpoint", "Separate from temporary QA configuration", { open(QaScreen.AccountEndpoint) })
             }
             QaScreen.AccountEndpoint -> {
-                Note("Persistent app endpoint. Change it only on a dedicated QA installation. Changing the address signs out the current app account. It does not grant Shield+.")
-                BackendConnectionCard(accountConfig, accountHealth, { next ->
-                    if (!next.useHttps) message = "The app account endpoint requires HTTPS."
-                    else if (next != accountConfig) accountEndpointConfirmation = next
-                }, { if (accountConfig.useHttps) BackendRepository.checkHealth(accountConfig) })
+                Note("Saved on this device. Used for account actions and normal protection. QA has its own settings. Health does not verify scoring authorization.")
+                BackendConnectionCard(accountConfig, accountHealth?.takeIf { it.config == accountConfig }?.status ?: BackendStatus.Unknown, { next ->
+                    if (!next.baseUrl.equals(accountConfig.baseUrl, ignoreCase = true)) accountEndpointConfirmation = next
+                    else if (next != accountConfig) { stop(); saveAccountEndpoint(next) }
+                }, { BackendRepository.checkAppHealth(accountConfig) }, title = "App connection", requireHttps = true)
             }
             QaScreen.Failure -> {
                 Note("Uses a disposable provider. No real network, customer saves or permissions change.")
@@ -342,8 +340,8 @@ private enum class Fault(val label: String) {
     }
     if (!active) return
     accountEndpointConfirmation?.let { next ->
-        JedaDialog("Change app account endpoint?",
-            "This updates persistent app settings. If the address changes, you will need to sign in again with a verified QA account.",
+        JedaDialog("Change saved app backend?",
+            "This signs out the current account and clears its old backend token. Only a newly entered token is saved for the new address.",
             "Apply endpoint", { accountEndpointConfirmation = null }) { accountEndpointConfirmation = null; stop(); saveAccountEndpoint(next) }
     }
     if (confirm) JedaDialog("Arm ${method.title.lowercase()}?", if (method == QaMethod.LIVE_QA) "I am using an isolated QA backend and the designated test app, with no personal content. Real Visual QA requires a dedicated verified account and a separate Android prompt. Choose only the approved single app; cancel if Android does not offer it. Stop and revoke from Developer settings." else "Only JEDA’s dedicated test screen can show this overlay. You can leave or stop immediately.",
@@ -352,7 +350,7 @@ private enum class Fault(val label: String) {
         "Choose file", { exports = false }) { exports = false; exportLog.launch("jeda-qa-evidence.txt") }
     if (reset) JedaDialog("Reset QA environment?", "Stops QA and clears temporary settings, failures and diagnostics. Customer data is unchanged.",
         "Reset QA", { reset = false }, destructive = true) {
-        reset = false; stop(); QaEvidence.clear(); com.jeda.android.qa.simulation.PreviewLab.reset(); fault = Fault.None; faultResult = ""; failGoal = false; previewGoal = 15; observed = BackendStatus.Unknown; checkedAt = null; connectedTo = null; config = BackendSettings.config.copy(token = ""); target = null; message = "QA reset"
+        reset = false; stop(); QaEvidence.clear(); com.jeda.android.qa.simulation.PreviewLab.reset(); fault = Fault.None; faultResult = ""; failGoal = false; previewGoal = 15; observed = BackendStatus.Unknown; checkedAt = null; connectedTo = null; qaEndpointSession.reset(BackendSettings.config); target = null; message = "QA reset"
     }
 }
 
